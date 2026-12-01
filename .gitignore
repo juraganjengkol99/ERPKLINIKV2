@@ -1,0 +1,14 @@
+# Pengaman tingkat repo (tiap folder juga punya .gitignore sendiri)
+node_modules/
+bin/
+obj/
+.angular/
+dist/
+.erp-run/
+# Data & rahasia lokal: jangan pernah di-commit
+**/Data/cloud_state*.json
+**/Data/backups/
+**/AKUN_MANAJEMEN_AWAL.txt
+**/token-sinkron.json
+simfaskes/backend/SimFaskes.Api/appsettings.Development.json
+.env

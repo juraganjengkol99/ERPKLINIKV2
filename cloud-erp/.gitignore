@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.angular/
+bin/
+obj/
+*.user
+*.suo
+*.log
+.vs/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Password awal akun manajemen (jangan di-commit)
+AKUN_MANAJEMEN_AWAL.txt
+cloud_state.sebelum-*.json

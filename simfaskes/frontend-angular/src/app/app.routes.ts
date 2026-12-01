@@ -1,0 +1,72 @@
+import { inject } from '@angular/core';
+import { CanActivateFn, Router, Routes } from '@angular/router';
+import { Outlet } from './core/outlet';
+import { ERP_ROUTES } from './erp/erp.routes';
+
+/** Server lokal outlet hanya untuk petugas: landing pasien ada di portal (4200), jadi langsung ke halaman masuk. */
+const landingHanyaDiPortal: CanActivateFn = () =>
+  inject(Outlet).modeOutlet() ? inject(Router).parseUrl('/staff/login') : true;
+
+// Setiap halaman dimuat saat dibuka saja (lazy), supaya halaman awal cepat tampil.
+export const routes: Routes = [
+  // Portal pasien (publik)
+  { path: '', canActivate: [landingHanyaDiPortal], loadComponent: () => import('./pages/beranda/beranda').then((m) => m.Beranda), title: 'SIMKlinik · Klinik & Apotek' },
+  { path: 'cabang/:kode', canActivate: [landingHanyaDiPortal], loadComponent: () => import('./pages/cabang/cabang').then((m) => m.Cabang) },
+  { path: 'antrean', loadComponent: () => import('./pages/status-antrean/status-antrean').then((m) => m.StatusAntrean), title: 'Cek Antrean · SIMKlinik' },
+  // Penilaian kepuasan pasien (publik, dari link/QR slip kasir atau tablet kasir).
+  { path: 'nilai/:token', loadComponent: () => import('./pages/nilai/nilai').then((m) => m.Nilai), title: 'Penilaian Kunjungan · SIMKlinik' },
+  { path: 'apotek/lacak', loadComponent: () => import('./pages/apotek/lacak-pesanan').then((m) => m.LacakPesanan), title: 'Lacak Pesanan Obat · SIMKlinik' },
+  { path: 'layar', loadComponent: () => import('./pages/layar/layar').then((m) => m.Layar), title: 'Layar Antrean · SIMKlinik' },
+
+  // Petugas
+  { path: 'staff/login', loadComponent: () => import('./pages/staff/login').then((m) => m.Login), title: 'Masuk Petugas · SIMKlinik' },
+  { path: 'staff/cetak/struk/:id', loadComponent: () => import('./pages/staff/cetak-struk').then((m) => m.CetakStruk), title: 'Struk · SIMKlinik' },
+  { path: 'staff/cetak/tiket/:id', loadComponent: () => import('./pages/staff/cetak-tiket').then((m) => m.CetakTiket), title: 'Tiket Antrean · SIMKlinik' },
+  { path: 'staff/cetak/surat/:id/:jenis', loadComponent: () => import('./pages/staff/cetak-surat').then((m) => m.CetakSurat), title: 'Surat Dokter · SIMKlinik' },
+  { path: 'staff/cetak/surat-keterangan/:id', loadComponent: () => import('./pages/staff/cetak-surat-keterangan').then((m) => m.CetakSuratKeterangan), title: 'Surat Keterangan · SIMKlinik' },
+  { path: 'staff/cetak/penilaian/:konteks/:refId', loadComponent: () => import('./pages/staff/cetak-penilaian').then((m) => m.CetakPenilaian), title: 'Slip Penilaian · SIMKlinik' },
+  { path: 'staff/cetak/rujukan/:id', loadComponent: () => import('./pages/staff/cetak-rujukan').then((m) => m.CetakRujukan), title: 'Surat Rujukan · SIMKlinik' },
+  { path: 'staff/cetak/resume/:id', loadComponent: () => import('./pages/staff/cetak-resume').then((m) => m.CetakResume), title: 'Resume Medis · SIMKlinik' },
+  { path: 'staff/ganti-password', loadComponent: () => import('./pages/staff/ganti-password').then((m) => m.GantiPassword), title: 'Ganti Kata Sandi · SIMKlinik' },
+  {
+    path: 'staff',
+    loadComponent: () => import('./pages/staff/staff-layout').then((m) => m.StaffLayout),
+    children: [
+      // /staff tanpa halaman: layout mengarahkan ke halaman pertama sesuai peran.
+      { path: '', pathMatch: 'full', children: [] },
+      { path: 'owner', loadComponent: () => import('./pages/staff/owner').then((m) => m.Owner), title: 'Semua Cabang · SimFaskes' },
+      { path: 'dashboard', loadComponent: () => import('./pages/staff/dashboard').then((m) => m.Dashboard), title: 'Dashboard · SIMKlinik' },
+      { path: 'pendaftaran', loadComponent: () => import('./pages/staff/pendaftaran').then((m) => m.Pendaftaran), title: 'Pendaftaran · SIMKlinik' },
+      { path: 'antrean', loadComponent: () => import('./pages/staff/antrean').then((m) => m.Antrean), title: 'Antrean · SIMKlinik' },
+      { path: 'triage', loadComponent: () => import('./pages/staff/triage').then((m) => m.Triage), title: 'Triage · SIMKlinik' },
+      { path: 'dokter', loadComponent: () => import('./pages/staff/pemeriksaan').then((m) => m.Pemeriksaan), title: 'Pemeriksaan · SIMKlinik' },
+      { path: 'laboratorium', loadComponent: () => import('./pages/staff/laboratorium').then((m) => m.Laboratorium), title: 'Laboratorium · SIMKlinik' },
+      { path: 'kasir', loadComponent: () => import('./pages/staff/kasir').then((m) => m.Kasir), title: 'Kasir · SIMKlinik' },
+      { path: 'farmasi', loadComponent: () => import('./pages/staff/farmasi').then((m) => m.Farmasi), title: 'Farmasi · SIMKlinik' },
+      { path: 'apotek', loadComponent: () => import('./pages/staff/apotek').then((m) => m.PesananApotekStaff), title: 'Pesanan Apotek · SIMKlinik' },
+      { path: 'sinkron', loadComponent: () => import('./pages/staff/sinkron').then((m) => m.Sinkron), title: 'Sinkronisasi · SIMKlinik' },
+      { path: 'igd', loadComponent: () => import('./pages/staff/igd').then((m) => m.IgdPage), title: 'IGD · SIMKlinik' },
+      { path: 'jasa-medis', loadComponent: () => import('./pages/staff/jasa-medis').then((m) => m.JasaMedis), title: 'Jasa Medis · SIMKlinik' },
+      { path: 'rawat-inap', loadComponent: () => import('./pages/staff/rawat-inap').then((m) => m.RawatInapPage), title: 'Rawat Inap · SIMKlinik' },
+      { path: 'kasir-apotek', loadComponent: () => import('./pages/staff/kasir-apotek').then((m) => m.KasirApotek), title: 'Kasir Apotek · SIMKlinik' },
+      { path: 'narkotika', loadComponent: () => import('./pages/staff/narkotika').then((m) => m.Narkotika), title: 'Narkotika & Psikotropika · SIMKlinik' },
+      { path: 'stok-farmasi', loadComponent: () => import('./pages/staff/stok-farmasi').then((m) => m.StokFarmasi), title: 'Stok Farmasi · SIMKlinik' },
+      { path: 'laporan', loadComponent: () => import('./pages/staff/laporan').then((m) => m.LaporanKlinik), title: 'Laporan Klinik · SIMKlinik' },
+      { path: 'koreksi', loadComponent: () => import('./pages/staff/koreksi').then((m) => m.PersetujuanKoreksi), title: 'Koreksi Transaksi · SIMKlinik' },
+      { path: 'akun', loadComponent: () => import('./pages/staff/akun').then((m) => m.AkunPegawai), title: 'Akun Pegawai · SIMKlinik' },
+      { path: 'master-poli', loadComponent: () => import('./pages/staff/master-poli').then((m) => m.MasterPoli), title: 'Master Poli · SIMKlinik' },
+      { path: 'stok-apotek', loadComponent: () => import('./pages/staff/stok-apotek').then((m) => m.StokApotek), title: 'Stok Apotek · SIMKlinik' },
+      { path: 'laporan-apotek', loadComponent: () => import('./pages/staff/laporan-apotek').then((m) => m.LaporanApotek), title: 'Laporan Apotek · SIMKlinik' },
+      { path: 'transfer-stok', loadComponent: () => import('./pages/staff/transfer-stok').then((m) => m.TransferStok), title: 'Transfer Stok Pusat · SIMKlinik' },
+      { path: 'jadwal-dokter', loadComponent: () => import('./pages/staff/jadwal-dokter').then((m) => m.JadwalDokter), title: 'Jadwal Dokter · SIMKlinik' },
+      { path: 'master-layanan', loadComponent: () => import('./pages/staff/master-layanan').then((m) => m.MasterLayanan), title: 'Master Layanan · SIMKlinik' },
+      { path: 'pengaturan-cabang', loadComponent: () => import('./pages/staff/pengaturan-cabang').then((m) => m.PengaturanCabang), title: 'Pengaturan Cabang · SIMKlinik' },
+    ],
+  },
+
+  // Panel manajemen: modul dari sistem ERP (data server cloud port 5180) dengan kerangka tampilan SimFaskes.
+  // Alamat mengikuti ERP (misalnya /dashboard/ringkasan-seluruh-outlet, /hr/data-karyawan).
+  { path: '', loadComponent: () => import('./erp/manajemen-layout').then((m) => m.ManajemenLayout), title: 'Manajemen · SIMKlinik', children: ERP_ROUTES },
+
+  { path: '**', loadComponent: () => import('./pages/tidak-ditemukan').then((m) => m.TidakDitemukan), title: 'Halaman tidak ditemukan' },
+];

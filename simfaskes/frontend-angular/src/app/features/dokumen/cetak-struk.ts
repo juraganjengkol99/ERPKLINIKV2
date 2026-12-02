@@ -2,7 +2,7 @@ import { Component, effect, inject, input, signal } from '@angular/core';
 import { Api, ApiError } from '../../core/api';
 import { Cetak } from '../../core/cetak';
 import { rupiah } from '../../core/format';
-import { Struk } from './kasir-apotek';
+import { Struk } from '../apotek-operasional/kasir-apotek';
 
 // Struk penjualan apotek ukuran printer kasir (lebar ±58–80 mm). Tombol cetak memakai dialog print browser.
 @Component({

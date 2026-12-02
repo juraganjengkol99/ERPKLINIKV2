@@ -260,8 +260,10 @@ public class RawatInapController(AppDbContext db, RawatInapService layanan) : Co
         TagihanLayanan.SimpanTotalRi(r, tagihan);
         r.DibayarPasien = tagihan.TotalPasien;
         r.DitanggungPenjamin = tagihan.TotalPenjamin;
-        var metode = r.DibayarPasien == 0 ? r.Penjamin : input.Metode?.Trim();
-        if (string.IsNullOrWhiteSpace(metode)) return BadRequest("Pilih metode pembayaran.");
+        HasilSplit split;
+        try { split = PembayaranSplit.Dari(r.DibayarPasien, input.Pembayaran, input.Metode); }
+        catch (AturanException e) { return StatusCode(e.KodeHttp, e.Message); }
+        var metode = r.DibayarPasien == 0 ? r.Penjamin : split.Label;
         // Uang pasien hanya boleh diterima di dalam shift kasir yang terbuka (tagihan pasien Rp0 tidak memakai laci kas).
         var shift = await ShiftKasirService.TerbukaAsync(db, FacilityId, User.GetUserId());
         if (r.DibayarPasien > 0 && shift is null) return Conflict("Buka shift kasir dulu (modal awal) di halaman Kasir sebelum menerima pembayaran.");
@@ -269,6 +271,7 @@ public class RawatInapController(AppDbContext db, RawatInapService layanan) : Co
         r.DibayarPada = DateTime.Now;
         r.ShiftId = r.DibayarPasien > 0 ? shift?.Id : null;
         r.Status = StatusInap.Pulang;
+        await PembayaranSplit.SimpanAsync(db, FacilityId, "RI", r.Id, r.Nomor, split, r.ShiftId, User.GetUserId());
         await PenilaianService.UndangAsync(db, FacilityId, "RI", r.Id, r.PasienId, $"Rawat inap · {r.Kamar?.Nama}{(r.Dokter is null ? "" : " · " + r.Dokter.Nama)}");
         Outlet.Kiriman.Catat(db, "Pembayaran Rawat Inap", $"Pelunasan {r.Nomor} ({metode})", r.DibayarPasien,
             new(r.Penjamin, r.Kamar?.Nama, r.Dokter?.Nama, null, DateOnly.FromDateTime(r.Keluar ?? DateTime.Now)));

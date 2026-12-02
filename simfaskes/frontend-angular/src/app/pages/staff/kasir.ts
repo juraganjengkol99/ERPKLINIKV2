@@ -1,148 +1,220 @@
-import { Component, computed, effect, inject, input, signal } from '@angular/core';
-import { Api } from '../../core/api';
-import { FormsModule } from '@angular/forms';
+import { Component, DestroyRef, computed, effect, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
+import { Api, ApiError } from '../../core/api';
 import { rupiah } from '../../core/format';
 import { Auth } from '../../core/auth';
 import { Klinik } from '../../core/klinik';
-import { Kunjungan } from '../../core/model';
-import { DaftarPasien, InfoPasien, Kosong, PageHeader } from '../../shared/ui';
+import { Kosong, PageHeader } from '../../shared/ui';
 import { KoreksiKasir } from './koreksi';
 import { ShiftBar } from './shift-bar';
 import { ResepKasir } from './resep-kasir';
-import { RincianTagihan, TagihanLayanan } from '../../shared/tagihan-layanan';
+import { KasirLab } from './kasir-lab';
+import { HasilSplitBayar, SplitBayar } from '../../shared/split-bayar';
+import { InvoiceBaris, InvoiceTagihan, InvoiceTagihanData, TambahanLokal, TarifNonMedis } from '../../shared/invoice-tagihan';
 
+interface AntreanTagihan { konteks: 'RJ' | 'IGD' | 'RI'; refId: number; nomor: string; namaPasien: string; rm: string; unit: string; penjamin: string; waktu: string }
+
+const LABEL_KONTEKS: Record<string, string> = { RJ: 'Rawat jalan', IGD: 'IGD', RI: 'Rawat inap' };
+
+/**
+ * Editor tagihan kasir bergaya dokumen invoice: dokumen "TAGIHAN PASIEN" (komponen yang sama dengan cetak A4) + panel kasir
+ * (ganti obat rawat jalan, split payment, Simpan Draft, Selesaikan Pembayaran). Semua angka dihitung ulang server saat disimpan/dibayar.
+ */
 @Component({
-  selector: 'app-form-bayar',
-  imports: [FormsModule, InfoPasien, ResepKasir, TagihanLayanan],
+  selector: 'app-form-invoice',
+  imports: [InvoiceTagihan, ResepKasir, SplitBayar],
+  styles: [`
+    .bingkai { background: #e5e7eb; padding: 14px; border-radius: 10px; overflow-x: auto; }
+    .bingkai app-invoice-tagihan { width: 210mm; margin: 0 auto; box-shadow: 0 2px 10px rgba(0,0,0,.12); }
+  `],
   template: `
-    <div>
-      <app-info-pasien [k]="k()" />
-      <fieldset class="contents" [disabled]="lihat()" [class.mode-lihat]="lihat()">
-      <table class="table table-sm">
-        <thead><tr><th>Rincian</th><th class="text-right">Jumlah</th></tr></thead>
-        <tbody>
-          @for (b of baris(); track b.nama) { <tr><td>{{ b.nama }}</td><td class="text-right tabular-nums">{{ rupiah(b.jumlah) }}</td></tr> }
-          @if (promo(); as pr) {
-            @if (pr.diskon > 0) { <tr class="text-success font-semibold"><td>Promo: {{ pr.promo }}</td><td class="text-right tabular-nums">-{{ rupiah(pr.diskon) }}</td></tr> }
-          }
-        </tbody>
-        <tfoot>
-          <tr><td class="text-base-content">Total tagihan</td><td class="text-right tabular-nums text-base-content">{{ rupiah(total()) }}</td></tr>
-          @if (bpjs()) { <tr><td class="text-base-content">Ditanggung BPJS Kesehatan</td><td class="text-right tabular-nums text-base-content">-{{ rupiah(total()) }}</td></tr> }
-        </tfoot>
-      </table>
-      <!-- Multi-penjamin: tagihan per penjamin; item tidak ditanggung bisa dipindah ke tagihan pribadi (alasan wajib) -->
-      <div class="mt-3"><app-tagihan-layanan konteks="RJ" [refId]="k().id" judul="Tagihan per penjamin" [versi]="versiTagihan()"
-        [bolehPindah]="!lihat()" (berubah)="tagihanRj.set($event)" /></div>
-      <!-- Stok obat resep & substitusi obat setara sebelum resep diteruskan ke farmasi -->
-      <app-resep-kasir [kunjunganId]="k().id" [lihat]="lihat()" (siap)="resepSiap.set($event); versiTagihan.set(versiTagihan() + 1)" />
+    @if (galat()) { <p role="alert" class="alert alert-error alert-soft text-sm mb-3">{{ galat() }}</p> }
+    @if (data(); as d) {
+      <div class="bingkai">
+        <app-invoice-tagihan [data]="d" [edit]="true" [nonaktif]="lihat() || proses()" [tambahan]="tambahan()" [tarif]="tarif()"
+          (pindah)="pindah($event)" (gantiObat)="bukaGantiObat($event)" (tambahanBerubah)="tambahan.set($event); draftBerubah.set(true)" />
+      </div>
+
+      <!-- Panel kasir (tidak ikut tercetak): ganti obat, pembayaran, aksi -->
+      @if (d.konteks === 'RJ') {
+        <!-- Stok obat resep & substitusi obat setara (aturan substitusi yang sudah ada) -->
+        <div class="mt-3"><app-resep-kasir [kunjunganId]="d.refId" [lihat]="lihat()" [fokusObatId]="obatDipilih()" (fokusDitangani)="obatDipilih.set(null)" (siap)="resepSiap.set($event); muat()" /></div>
+      }
+      @if (d.adaObatMenunggu) { <p class="alert alert-warning alert-soft text-sm mt-3">{{ d.catatan }} Pembayaran dibuka setelah obat diserahkan atau dibatalkan.</p> }
+      @if (totalPasien() > 0) {
+        <div class="mt-4">
+          <p class="text-sm font-semibold mb-1">Pembayaran</p>
+          <app-split-bayar [total]="totalPasien()" [nonaktif]="lihat() || proses()" (berubah)="split.set($event)" />
+        </div>
+      }
       <div class="flex flex-wrap items-end justify-between gap-4 mt-5 pt-4 border-t border-base-300">
-        <div><p class="text-sm text-base-content/70">Harus dibayar pasien</p><p class="text-3xl font-extrabold text-primary tabular-nums">{{ rupiah(harusDibayar()) }}</p></div>
-        <div class="flex flex-wrap items-end gap-2">
-          @if (harusDibayar() > 0) {
-            <label class="block w-44">
-              <span class="block text-sm font-semibold mb-1.5">Metode</span>
-              <select class="select w-full" name="metode" [ngModel]="metode()" (ngModelChange)="metode.set($event)">
-                @for (m of daftarMetode; track m) { <option [value]="m">{{ m }}</option> }
-              </select>
-            </label>
-          }
-          <button type="button" class="btn btn-primary" [disabled]="menyimpan() || !resepSiap()" (click)="bayar()">{{ harusDibayar() > 0 ? 'Terima pembayaran' : 'Selesaikan tagihan' }}</button>
+        <div>
+          <p class="text-sm text-base-content/70">Total bayar pasien</p>
+          <p class="text-3xl font-extrabold text-primary tabular-nums">{{ rp(totalPasien()) }}</p>
+          @if (draftBerubah()) { <p class="text-xs text-warning">Item non-medis belum disimpan.</p> }
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="btn" [disabled]="lihat() || proses()" (click)="simpanDraft()">Simpan Draft</button>
+          <button type="button" class="btn btn-primary" [disabled]="lihat() || proses() || !bolehBayar()" (click)="selesaikan()">Selesaikan Pembayaran</button>
         </div>
       </div>
-      </fieldset>
-    </div>
+    } @else if (!galat()) { <p class="text-sm text-base-content/60">Memuat tagihan…</p> }
   `,
 })
-export class FormBayar {
-  /** Kepala klinik membuka halaman ini hanya untuk memantau: isian dan tombol dinonaktifkan. */
-  protected readonly lihat = computed(() => this.auth.hanyaLihat('Kasir'));
-  private readonly auth = inject(Auth);
-  readonly k = input.required<Kunjungan>();
+export class FormInvoice {
+  readonly konteks = input.required<'RJ' | 'IGD' | 'RI'>();
+  readonly refId = input.required<number>();
+  private readonly api = inject(Api);
   private readonly klinik = inject(Klinik);
   private readonly router = inject(Router);
-
-  protected readonly rupiah = rupiah;
-  protected readonly daftarMetode = ['Tunai', 'Transfer', 'QRIS (simulasi)'];
-  protected readonly metode = signal('Tunai');
-
-  /** Tagihan terbentuk dari tarif poli, tindakan, pemeriksaan lab, dan obat (sama dengan hitungan server). */
-  protected readonly baris = computed(() => {
-    const k = this.k();
-    return [
-      { nama: `Konsultasi ${this.klinik.namaPoli(k.poliId)}`, jumlah: this.klinik.poli().find((p) => p.id === k.poliId)?.tarif ?? 0 },
-      ...(k.tindakan ?? []).map((t) => ({ nama: t.jumlah > 1 ? `${t.nama} x ${t.jumlah}` : t.nama, jumlah: t.harga * t.jumlah })),
-      ...k.labOrders.map((l) => ({ nama: l.nama, jumlah: l.harga })),
-      ...k.resep.map((r) => ({ nama: `${r.nama} x ${r.jumlah}`, jumlah: r.harga * r.jumlah })),
-      // Tindakan yang dicatat petugas langsung (perawat/dokter, kontrol pasca operasi) + BHP yang dipakai.
-      ...this.tindakanManual().map((t) => ({ nama: `${t.namaTindakan}${t.jumlah > 1 ? ' x ' + t.jumlah : ''}${t.bhp.length ? ' + BHP' : ''}`, jumlah: t.subtotal })),
-    ];
-  });
-  protected readonly tindakanManual = signal<{ namaTindakan: string; jumlah: number; subtotal: number; bhp: unknown[]; sumber: string; status: string }[]>([]);
-  private readonly muatTindakan = effect(() => {
-    const id = this.k().id;
-    this.api.get<{ namaTindakan: string; jumlah: number; subtotal: number; bhp: unknown[]; sumber: string; status: string }[]>(`/tindakan?konteks=RJ&refId=${id}`)
-      .then((d) => this.tindakanManual.set(d.filter((t) => t.sumber === 'MANUAL' && t.status === 'AKTIF'))).catch(() => this.tindakanManual.set([]));
-  });
-  /** Promo obat dari pusat (pasien non-BPJS), dihitung server. Angka final dihitung ulang server saat bayar. */
-  protected readonly promo = signal<{ diskon: number; promo: string | null } | null>(null);
-  private readonly api = inject(Api);
-  protected readonly total = computed(() => this.baris().reduce((a, b) => a + b.jumlah, 0) - (this.bpjs() ? 0 : this.promo()?.diskon ?? 0));
-  private readonly muatPromo = effect(() => {
-    const k = this.k();
-    if (k.penjamin === 'BPJS Kesehatan' || !k.resep.length) { this.promo.set(null); return; }
-    this.api.get<{ diskon: number; promo: string | null }>(`/pelayanan/${k.id}/promo`).then((p) => this.promo.set(p)).catch(() => this.promo.set(null));
-  });
-  protected readonly bpjs = computed(() => this.k().penjamin === 'BPJS Kesehatan');
-
-  protected readonly menyimpan = signal(false);
-  /** Semua obat resep stoknya cukup (setelah substitusi bila perlu). Server juga menolak pembayaran bila stok kurang. */
+  private readonly auth = inject(Auth);
+  protected readonly lihat = computed(() => this.auth.hanyaLihat('Kasir'));
+  protected readonly rp = rupiah;
+  protected readonly data = signal<InvoiceTagihanData | null>(null);
+  protected readonly tarif = signal<TarifNonMedis[]>([]);
+  protected readonly tambahan = signal<TambahanLokal[]>([]);
+  protected readonly draftBerubah = signal(false);
+  protected readonly split = signal<HasilSplitBayar | null>(null);
   protected readonly resepSiap = signal(true);
-  protected readonly tagihanRj = signal<RincianTagihan | null>(null);
-  protected readonly versiTagihan = signal(0);
-  /** BPJS/asuransi: pasien hanya membayar item pribadi; Umum: seluruh tagihan (setelah promo). */
-  protected readonly harusDibayar = computed(() => {
-    const t = this.tagihanRj();
-    return this.penjaminMenanggung() ? t?.totalPasien ?? 0 : this.total();
-  });
-  protected readonly penjaminMenanggung = computed(() => ['BPJS Kesehatan', 'Asuransi Swasta'].includes(this.k().penjamin));
+  protected readonly obatDipilih = signal<number | null>(null);
+  protected readonly proses = signal(false);
+  protected readonly galat = signal('');
 
-  /**
-   * Catat pembayaran di server. Server menghitung ulang tagihan dari tarif poli dan master obat/lab.
-   * Tanpa resep kunjungan langsung selesai; dengan resep tetap BILLING sampai farmasi menyerahkan obat.
-   */
-  protected async bayar() {
-    const k = this.k();
-    this.menyimpan.set(true);
-    // Kunjungan selesai dibayar → slip penilaian kepuasan (QR + link), bisa juga langsung diisi di tablet kasir.
-    if (await this.klinik.bayar(k.id, k.tiket, this.harusDibayar() > 0 ? this.metode() : k.penjamin)) this.router.navigate(['/staff/cetak/penilaian', 'RJ', k.id]);
-    this.menyimpan.set(false);
+  constructor() {
+    this.api.get<TarifNonMedis[]>('/tagihan/tarif-non-medis').then((t) => this.tarif.set(t)).catch(() => {});
+    effect(() => { this.konteks(); this.refId(); this.data.set(null); this.resepSiap.set(true); this.muat(true); });
+  }
+
+  /** Muat invoice dari server. awal = juga isi ulang daftar item non-medis lokal dari draft tersimpan. */
+  async muat(awal = false) {
+    try {
+      const d = await this.api.get<InvoiceTagihanData>(`/tagihan/${this.konteks()}/${this.refId()}`);
+      this.data.set(d);
+      this.galat.set('');
+      if (awal || !this.draftBerubah()) {
+        this.tambahan.set(d.grup.flatMap((g) => g.baris).filter((b) => b.nonMedis && b.kodeTarif)
+          .map((b) => ({ kodeTarif: b.kodeTarif!, nama: b.nama, harga: b.harga, jumlah: b.qty })));
+        this.draftBerubah.set(false);
+      }
+    } catch (e) { this.galat.set(e instanceof ApiError ? e.message : 'Tagihan gagal dimuat.'); }
+  }
+
+  /** Total bayar pasien realtime (item non-medis lokal ikut); sama dengan ringkasan di dokumen. */
+  protected readonly totalPasien = computed(() => {
+    const d = this.data();
+    if (!d) return 0;
+    const tersimpan = d.grup.flatMap((g) => g.baris).filter((b) => b.nonMedis).reduce((a, b) => a + b.total, 0);
+    return d.totalPasien - tersimpan + this.tambahan().reduce((a, t) => a + t.harga * t.jumlah, 0);
+  });
+
+  protected readonly bolehBayar = computed(() => {
+    const d = this.data();
+    return !!d && !d.lunas && !d.adaObatMenunggu && this.resepSiap() && (this.totalPasien() === 0 || !!this.split()?.valid);
+  });
+
+  /** Item tidak ditanggung penjamin → bayar pasien (atau sebaliknya). Alasan wajib, tercatat di audit log. */
+  protected async pindah(e: { baris: InvoiceBaris; kePasien: boolean }) {
+    const alasan = prompt(e.kePasien ? `Alasan ${e.baris.nama} dibayar pasien (tidak ditanggung penjamin):` : `Alasan ${e.baris.nama} dikembalikan ke penjamin:`);
+    if (!alasan?.trim()) return;
+    this.proses.set(true); this.galat.set('');
+    try {
+      await this.api.post(`/penjamin/tagihan/${this.konteks()}/${this.refId()}/${e.kePasien ? 'pribadi' : 'penjamin'}`, { kunci: e.baris.kunci, alasan });
+      await this.muat();
+      this.klinik.beriTahu(e.kePasien ? `${e.baris.nama} dipindah ke bayar pasien.` : `${e.baris.nama} dikembalikan ke penjamin.`);
+    } catch (err) { this.galat.set(err instanceof ApiError ? err.message : 'Gagal memindah item.'); }
+    finally { this.proses.set(false); }
+  }
+
+  /** Tombol pada baris obat invoice membuka substitusi obat setara di panel resep. */
+  protected bukaGantiObat(baris: InvoiceBaris) {
+    if (this.konteks() !== 'RJ') return;
+    const id = Number(baris.kunci.replace('OBAT:', ''));
+    if (Number.isInteger(id) && id > 0) this.obatDipilih.set(id);
+  }
+
+  private async simpanTambahan() {
+    const d = await this.api.put<InvoiceTagihanData>(`/tagihan/${this.konteks()}/${this.refId()}/tambahan`,
+      { items: this.tambahan().map((t) => ({ kodeTarif: t.kodeTarif, jumlah: t.jumlah })) });
+    this.data.set(d);
+    this.draftBerubah.set(false);
+    return d;
+  }
+
+  protected async simpanDraft() {
+    this.proses.set(true); this.galat.set('');
+    try { await this.simpanTambahan(); this.klinik.beriTahu(`Draft tagihan ${this.data()?.noTagihan} disimpan.`); }
+    catch (e) { this.galat.set(e instanceof ApiError ? e.message : 'Draft gagal disimpan.'); }
+    finally { this.proses.set(false); }
+  }
+
+  /** Simpan item non-medis, lalu bayar lewat endpoint konteksnya (dihitung ulang server) → struk otomatis dengan QR penilaian. */
+  protected async selesaikan() {
+    const s = this.split();
+    this.proses.set(true); this.galat.set('');
+    try {
+      const d = await this.simpanTambahan();
+      if (Math.round(d.totalPasien) !== Math.round(this.totalPasien())) throw new ApiError('Total tagihan berubah setelah disimpan. Periksa lagi lalu bayar.', 409);
+      const pembayaran = d.totalPasien > 0 && s ? s.baris : null;
+      const metode = d.totalPasien > 0 ? 'Tunai' : d.penjamin.kategori;
+      const url = d.konteks === 'RJ' ? `/pelayanan/${d.refId}/bayar` : d.konteks === 'IGD' ? `/igd/${d.refId}/bayar` : `/rawat-inap/${d.refId}/bayar`;
+      await this.api.post(url, { metode, pembayaran });
+      await this.klinik.muatKunjungan().catch(() => {});
+      this.klinik.beriTahu(`Pembayaran ${d.noKunjungan} lunas.`);
+      this.router.navigate(['/staff/cetak/struk-klinik', d.konteks, d.refId]);
+    } catch (e) { this.galat.set(e instanceof ApiError ? e.message : 'Pembayaran gagal.'); await this.muat(); }
+    finally { this.proses.set(false); }
   }
 }
 
 @Component({
   selector: 'app-kasir',
-  imports: [PageHeader, DaftarPasien, Kosong, FormBayar, KoreksiKasir, ShiftBar],
+  imports: [PageHeader, Kosong, FormInvoice, KoreksiKasir, ShiftBar, KasirLab],
   template: `
-    <app-page-header judul="Kasir" sub="Tagihan terbentuk otomatis dari layanan, laboratorium, dan obat." />
-    <!-- Shift kasir: dipakai juga untuk pembayaran IGD & rawat inap. -->
+    <app-page-header judul="Kasir" sub="Tagihan rawat jalan, IGD, dan rawat inap dalam bentuk invoice. Yang tampil di sini = yang dicetak." />
+    <!-- Shift kasir: dipakai untuk semua pembayaran. -->
     <app-shift-bar />
-    <div class="grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)] gap-4 items-start">
-      <app-daftar-pasien judul="Tagihan terbuka" [daftar]="daftar()" [pilihId]="terpilih()[0]?.id" (pilih)="pilih.set($event)" kosong="Tagihan muncul setelah dokter selesai memeriksa." />
-      <section class="bg-base-100 border border-base-300 rounded-box p-5">
-        @for (k of terpilih(); track k.id) { <app-form-bayar [k]="k" /> } @empty { <app-kosong judul="Tidak ada tagihan terbuka" /> }
+    <!-- Lab rawat jalan pasien umum: bayar dulu sebelum diperiksa -->
+    <app-kasir-lab />
+    <div class="grid grid-cols-1 xl:grid-cols-[280px_minmax(0,1fr)] gap-4 items-start">
+      <section class="bg-base-100 border border-base-300 rounded-box p-3">
+        <h2 class="font-extrabold px-1 mb-2">Tagihan terbuka <span class="badge badge-sm">{{ antrean().length }}</span></h2>
+        <ul class="menu w-full p-0 gap-1">
+          @for (a of antrean(); track a.konteks + a.refId) {
+            <li><button type="button" [class.menu-active]="kunci(a) === kunci(terpilih())" (click)="pilih.set(kunci(a))">
+              <span class="flex flex-col items-start">
+                <span><b>{{ a.nomor }}</b> {{ a.namaPasien }}</span>
+                <span class="text-xs opacity-70">{{ labelKonteks[a.konteks] }} · {{ a.unit }} · {{ a.penjamin }}</span>
+              </span>
+            </button></li>
+          } @empty { <li class="text-sm text-base-content/60 px-2 py-4">Tagihan muncul setelah dokter selesai memeriksa, IGD selesai, atau pasien rawat inap pulang.</li> }
+        </ul>
+      </section>
+      <section class="bg-base-100 border border-base-300 rounded-box p-4 min-w-0">
+        @if (terpilih(); as t) { <app-form-invoice [konteks]="t.konteks" [refId]="t.refId" /> } @else { <app-kosong judul="Tidak ada tagihan terbuka" /> }
       </section>
     </div>
     <app-koreksi-kasir />
   `,
 })
 export class Kasir {
-  private readonly klinik = inject(Klinik);
-  protected readonly pilih = signal<number | null>(null);
-  protected readonly daftar = computed(() => this.klinik.kunjungan().filter((k) => k.status === 'BILLING' && !k.dibayar));
-  protected readonly terpilih = computed(() => {
-    const k = this.daftar().find((x) => x.id === this.pilih()) ?? this.daftar()[0];
-    return k ? [k] : [];
-  });
+  private readonly api = inject(Api);
+  protected readonly labelKonteks = LABEL_KONTEKS;
+  protected readonly antrean = signal<AntreanTagihan[]>([]);
+  protected readonly pilih = signal<string | null>(null);
+  protected readonly terpilih = computed(() => this.antrean().find((a) => this.kunci(a) === this.pilih()) ?? this.antrean()[0] ?? null);
+  protected kunci(a: AntreanTagihan | null) { return a ? `${a.konteks}:${a.refId}` : ''; }
+
+  constructor() {
+    this.muat();
+    const t = setInterval(() => this.muat(), 5000);
+    inject(DestroyRef).onDestroy(() => clearInterval(t));
+  }
+
+  private async muat() {
+    try {
+      const baru = await this.api.get<AntreanTagihan[]>('/tagihan/antrean');
+      // Hindari menggambar ulang editor bila antrean tidak berubah.
+      if (JSON.stringify(baru) !== JSON.stringify(this.antrean())) this.antrean.set(baru);
+    } catch { /* biarkan */ }
+  }
 }

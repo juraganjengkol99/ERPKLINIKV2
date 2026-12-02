@@ -7,14 +7,27 @@ namespace SimFaskes.Api.Data;
 // Aman dijalankan berulang: data yang sudah ada tidak dibuat ulang.
 public static class MasterPelayananSeeder
 {
-    private static readonly (string Nama, string Satuan, decimal Harga, int Stok, string Batch, string Kedaluwarsa)[] Obat =
+    // Setiap obat contoh punya alternatif setara untuk demonstrasi substitusi di kasir.
+    // Kesetaraan ditulis eksplisit (zat aktif, kekuatan, bentuk), bukan ditebak dari nama merek.
+    private record ObatContoh(string Nama, string Satuan, decimal Harga, int Stok, string Batch, string Kedaluwarsa,
+        string ZatAktif, string Kekuatan, string BentukSediaan);
+
+    private static readonly ObatContoh[] Obat =
     [
-        ("Paracetamol 500 mg", "tablet", 1000, 420, "PCM2611", "2027-08"),
-        ("Amoxicillin 500 mg", "kapsul", 2500, 180, "AMX2609", "2027-03"),
-        ("Antasida Doen", "tablet", 800, 260, "ANT2607", "2027-01"),
-        ("Ibuprofen 400 mg", "tablet", 1500, 35, "IBU2605", "2026-12"),
-        ("Cetirizine 10 mg", "tablet", 1800, 150, "CTZ2610", "2027-06"),
-        ("Vitamin B Kompleks", "tablet", 600, 500, "VBC2612", "2028-01"),
+        new("Paracetamol 500 mg", "tablet", 1000, 420, "PCM2611", "2027-08", "Paracetamol", "500 mg", "Tablet"),
+        new("Paracetamol Merek B 500 mg", "tablet", 900, 180, "PCM-B2610", "2027-10", "Paracetamol", "500 mg", "Tablet"),
+        new("Amoxicillin 500 mg", "kapsul", 2500, 180, "AMX2609", "2027-03", "Amoxicillin", "500 mg", "Kapsul"),
+        new("Amoxicillin Merek B 500 mg", "kapsul", 2200, 120, "AMX-B2611", "2027-09", "Amoxicillin", "500 mg", "Kapsul"),
+        // Data master lama memakai bentuk kaplet; pasangan ini sengaja terpisah dari kapsul karena bentuk sediaan wajib sama.
+        new("Amoxicillin Merek B 500 mg Kaplet", "kaplet", 2200, 120, "AMX-BK2611", "2027-09", "Amoxicillin", "500 mg", "Kaplet"),
+        new("Antasida Doen", "tablet", 800, 260, "ANT2607", "2027-01", "Antasida DOEN", "Formula DOEN", "Tablet"),
+        new("Antasida Doen Merek B", "tablet", 750, 140, "ANT-B2608", "2027-05", "Antasida DOEN", "Formula DOEN", "Tablet"),
+        new("Ibuprofen 400 mg", "tablet", 1500, 35, "IBU2605", "2026-12", "Ibuprofen", "400 mg", "Tablet"),
+        new("Ibuprofen Merek B 400 mg", "tablet", 1300, 120, "IBU-B2609", "2027-06", "Ibuprofen", "400 mg", "Tablet"),
+        new("Cetirizine 10 mg", "tablet", 1800, 150, "CTZ2610", "2027-06", "Cetirizine", "10 mg", "Tablet"),
+        new("Cetirizine Merek B 10 mg", "tablet", 1600, 110, "CTZ-B2610", "2027-08", "Cetirizine", "10 mg", "Tablet"),
+        new("Vitamin B Kompleks", "tablet", 600, 500, "VBC2612", "2028-01", "Vitamin B Kompleks", "Formula B Kompleks", "Tablet"),
+        new("Vitamin B Kompleks Merek B", "tablet", 550, 220, "VBC-B2612", "2028-03", "Vitamin B Kompleks", "Formula B Kompleks", "Tablet"),
     ];
 
     private static readonly (string Nama, decimal Harga, string Rujukan)[] Lab =
@@ -72,11 +85,23 @@ public static class MasterPelayananSeeder
         {
             // Data contoh hanya diisi bila tabel cabang masih kosong. Setelah itu datanya milik admin cabang (lab, tindakan)
             // atau pusat (obat, lewat sinkron), jadi nama yang diubah/dinonaktifkan tidak dibuat ulang saat server menyala.
-            var adaObat = await db.ObatKlinik.AnyAsync(o => o.FacilityId == id)
-                ? Obat.Select(o => o.Nama).ToHashSet()
-                : [];
-            foreach (var o in Obat.Where(o => !adaObat.Contains(o.Nama)))
-                db.ObatKlinik.Add(new ObatKlinik { FacilityId = id, Nama = o.Nama, Satuan = o.Satuan, Harga = o.Harga, Stok = o.Stok, Batch = o.Batch, Kedaluwarsa = o.Kedaluwarsa });
+            var obatLokal = await db.ObatKlinik.Where(o => o.FacilityId == id).ToListAsync();
+            foreach (var o in Obat)
+            {
+                var ada = obatLokal.FirstOrDefault(x => x.Nama == o.Nama);
+                if (ada is null)
+                {
+                    db.ObatKlinik.Add(new ObatKlinik { FacilityId = id, Nama = o.Nama, Satuan = o.Satuan, Harga = o.Harga, Stok = o.Stok, Batch = o.Batch,
+                        Kedaluwarsa = o.Kedaluwarsa, ZatAktif = o.ZatAktif, Kekuatan = o.Kekuatan, BentukSediaan = o.BentukSediaan });
+                }
+                else
+                {
+                    // Data contoh lama mungkin sudah ada sebelum metadata substitusi dibuat; isi yang kosong saja.
+                    ada.ZatAktif ??= o.ZatAktif;
+                    ada.Kekuatan ??= o.Kekuatan;
+                    ada.BentukSediaan ??= o.BentukSediaan;
+                }
+            }
             var adaTindakan = await db.TindakanMedis.AnyAsync(t => t.FacilityId == id) ? Tindakan.Select(t => t.Nama).ToHashSet() : [];
             foreach (var t in Tindakan.Where(t => !adaTindakan.Contains(t.Nama)))
                 db.TindakanMedis.Add(new TindakanMedis { FacilityId = id, Kode = t.Kode, Nama = t.Nama, Harga = t.Harga });

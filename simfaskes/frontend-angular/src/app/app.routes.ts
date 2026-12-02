@@ -24,8 +24,12 @@ export const routes: Routes = [
   { path: 'staff/cetak/tiket/:id', loadComponent: () => import('./pages/staff/cetak-tiket').then((m) => m.CetakTiket), title: 'Tiket Antrean · SIMKlinik' },
   { path: 'staff/cetak/surat/:id/:jenis', loadComponent: () => import('./pages/staff/cetak-surat').then((m) => m.CetakSurat), title: 'Surat Dokter · SIMKlinik' },
   { path: 'staff/cetak/surat-keterangan/:id', loadComponent: () => import('./pages/staff/cetak-surat-keterangan').then((m) => m.CetakSuratKeterangan), title: 'Surat Keterangan · SIMKlinik' },
+  { path: 'staff/cetak/struk-klinik/:konteks/:refId', loadComponent: () => import('./pages/staff/cetak-struk-klinik').then((m) => m.CetakStrukKlinik), title: 'Struk Pembayaran · SIMKlinik' },
+  { path: 'staff/cetak/invoice/:konteks/:refId', loadComponent: () => import('./pages/staff/cetak-invoice').then((m) => m.CetakInvoice), title: 'Invoice Tagihan · SIMKlinik' },
   { path: 'staff/cetak/penilaian/:konteks/:refId', loadComponent: () => import('./pages/staff/cetak-penilaian').then((m) => m.CetakPenilaian), title: 'Slip Penilaian · SIMKlinik' },
   { path: 'staff/cetak/rujukan/:id', loadComponent: () => import('./pages/staff/cetak-rujukan').then((m) => m.CetakRujukan), title: 'Surat Rujukan · SIMKlinik' },
+  // Dokumen Purchase Order (modul Purchasing ERP): halaman A4 tanpa layout, dibuka di tab yang sama.
+  { path: 'cetak/purchase-order/:poNumber', loadComponent: () => import('./erp/features/purchasing/cetak-po.component').then((m) => m.CetakPoComponent), title: 'Purchase Order · SIMKlinik' },
   { path: 'staff/cetak/resume/:id', loadComponent: () => import('./pages/staff/cetak-resume').then((m) => m.CetakResume), title: 'Resume Medis · SIMKlinik' },
   { path: 'staff/ganti-password', loadComponent: () => import('./pages/staff/ganti-password').then((m) => m.GantiPassword), title: 'Ganti Kata Sandi · SIMKlinik' },
   {

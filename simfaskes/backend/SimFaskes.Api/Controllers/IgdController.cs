@@ -32,7 +32,7 @@ public record PenangananRequest(int? DokterId, [StringLength(1000)] string? Anam
     [StringLength(1000)] string? Terapi, [StringLength(200)] string? DiagnosisKerja);
 public record DisposisiRequest([Required, RegularExpression("^(PULANG|RAWAT_INAP|RUJUK|MENINGGAL)$")] string Disposisi,
     [StringLength(500)] string? Catatan, int? KamarId, int? PenjaminPasienId = null, [StringLength(30)] string? PenjaminKategori = null);
-public record BayarLayananRequest([StringLength(50)] string? Metode);
+public record BayarLayananRequest([StringLength(50)] string? Metode, List<BarisBayarInput>? Pembayaran = null);
 public record CatatanIgdDto(long Id, DateTime Waktu, string Profesi, string OlehNama, string? Tensi, string? Nadi, string? Napas,
     string? Suhu, string? SpO2, string? Gcs, string? Tindakan, string? Keterangan);
 public record CatatanIgdRequest([StringLength(20)] string? Tensi, [StringLength(20)] string? Nadi, [StringLength(20)] string? Napas,
@@ -271,8 +271,10 @@ public class IgdController(AppDbContext db, RawatInapService rawatInap) : Contro
         // Multi-penjamin: BPJS/asuransi menanggung tagihan IGD; pasien membayar Umum + item yang dipindah ke tagihan pribadi.
         i.DibayarPasien = tagihan.TotalPasien;
         i.DitanggungPenjamin = tagihan.TotalPenjamin;
-        var metode = i.DibayarPasien == 0 ? i.Penjamin : input.Metode?.Trim();
-        if (string.IsNullOrWhiteSpace(metode)) return BadRequest("Pilih metode pembayaran.");
+        HasilSplit split;
+        try { split = PembayaranSplit.Dari(i.DibayarPasien, input.Pembayaran, input.Metode); }
+        catch (AturanException e) { return StatusCode(e.KodeHttp, e.Message); }
+        var metode = i.DibayarPasien == 0 ? i.Penjamin : split.Label;
         // Uang pasien hanya boleh diterima di dalam shift kasir yang terbuka (tagihan pasien Rp0 tidak memakai laci kas).
         var shift = await ShiftKasirService.TerbukaAsync(db, FacilityId, User.GetUserId());
         if (i.DibayarPasien > 0 && shift is null) return Conflict("Buka shift kasir dulu (modal awal) di halaman Kasir sebelum menerima pembayaran.");
@@ -280,6 +282,7 @@ public class IgdController(AppDbContext db, RawatInapService rawatInap) : Contro
         i.DibayarPada = DateTime.Now;
         i.ShiftId = i.DibayarPasien > 0 ? shift?.Id : null;
         i.Status = StatusIgd.Selesai;
+        await PembayaranSplit.SimpanAsync(db, FacilityId, "IGD", i.Id, i.Nomor, split, i.ShiftId, User.GetUserId());
         await PenilaianService.UndangAsync(db, FacilityId, "IGD", i.Id, i.PasienId, $"IGD{(i.Dokter is null ? "" : " · " + i.Dokter.Nama)}");
         Outlet.Kiriman.Catat(db, "Pembayaran IGD", $"Pembayaran IGD {i.Nomor} ({metode})", i.DibayarPasien,
             new(i.Penjamin, "IGD", i.Dokter?.Nama, "IGD", i.Tanggal));

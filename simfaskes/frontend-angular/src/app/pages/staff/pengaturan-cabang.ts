@@ -5,7 +5,9 @@ import { Api, ApiError } from '../../core/api';
 import { Klinik } from '../../core/klinik';
 import { PageHeader } from '../../shared/ui';
 
-type Tab = 'profil' | 'cetak' | 'backup' | 'audit';
+type Tab = 'profil' | 'cetak' | 'backup' | 'audit' | 'satusehat';
+interface StatusSatuSehat { terpasang: boolean; lingkungan: string; organizationId: string | null; clientId: string | null; authUrl: string | null; baseUrl: string | null; tokenBerlakuSampai: string | null }
+interface TesSatuSehat { berhasil: boolean; lingkungan: string; organizationId: string; namaOrganisasi: string | null; tokenBerlakuSampai: string | null }
 interface Profil { kode: string; nama: string; alamat: string | null; telepon: string | null; jenis: string; namaDariPusat: boolean }
 interface Cetak { lebarStrukMm: number; ukuranLabel: string; kopStruk: string | null; catatanKaki: string | null; cetakOtomatis: boolean }
 interface Backup { nama: string; ukuranKb: number; dibuat: string }
@@ -96,6 +98,35 @@ interface Audit { id: number; waktu: string; olehNama: string; modul: string; ob
           </div>
         </section>
       }
+      @case ('satusehat') {
+        <!-- Bridging SATUSEHAT (Kemenkes): kredensial diatur di file lokal satusehat.json di server, tidak lewat layar ini -->
+        @if (ss(); as s) {
+          <section class="bg-base-100 border border-base-300 rounded-box p-4 max-w-3xl space-y-3">
+            @if (!s.terpasang) {
+              <p class="alert alert-warning alert-soft text-sm">Bridging SATUSEHAT belum diatur untuk cabang ini, jadi pencarian IHS di pendaftaran masih simulasi.
+                Isi <b>satusehat.json</b> di komputer server (contoh: satusehat.example.json) lalu jalankan ulang server.</p>
+            } @else {
+              @if (s.lingkungan === 'Production') { <p class="alert alert-error alert-soft text-sm">Mode <b>Production</b>: terhubung ke data pasien ASLI di SATUSEHAT.</p> }
+              <table class="table table-sm">
+                <tbody>
+                  <tr><td class="w-48 font-semibold">Status</td><td><span class="badge badge-success badge-sm">Terpasang</span> · {{ s.lingkungan }}</td></tr>
+                  <tr><td class="font-semibold">Organization ID</td><td class="font-mono">{{ s.organizationId }}</td></tr>
+                  <tr><td class="font-semibold">Client ID</td><td class="font-mono">{{ s.clientId }}</td></tr>
+                  <tr><td class="font-semibold">Auth URL</td><td class="font-mono text-xs">{{ s.authUrl }}</td></tr>
+                  <tr><td class="font-semibold">Base URL (FHIR)</td><td class="font-mono text-xs">{{ s.baseUrl }}</td></tr>
+                </tbody>
+              </table>
+              <div class="flex flex-wrap items-center gap-3">
+                <button type="button" class="btn btn-sm btn-primary" [disabled]="proses()" (click)="tesSatuSehat()">Testing akses SATUSEHAT</button>
+                <span class="text-xs text-base-content/60">Hanya meminta token dan membaca data organisasi; tidak mengirim data pasien.</span>
+              </div>
+              @if (tesSs(); as t) {
+                <p class="alert alert-success alert-soft text-sm">Akses berhasil · {{ t.namaOrganisasi ?? 'organisasi ' + t.organizationId }} ({{ t.lingkungan }})@if (t.tokenBerlakuSampai) { · token berlaku sampai {{ jamToken(t.tokenBerlakuSampai) }} }</p>
+              }
+            }
+          </section>
+        }
+      }
     }
   `,
 })
@@ -105,7 +136,10 @@ export class PengaturanCabang {
   protected readonly ikon = { Download, RefreshCw };
   protected readonly TAB: { id: Tab; nama: string }[] = [
     { id: 'profil', nama: 'Profil outlet' }, { id: 'cetak', nama: 'Printer' }, { id: 'backup', nama: 'Backup database' }, { id: 'audit', nama: 'Audit log' },
+    { id: 'satusehat', nama: 'SATUSEHAT' },
   ];
+  protected readonly ss = signal<StatusSatuSehat | null>(null);
+  protected readonly tesSs = signal<TesSatuSehat | null>(null);
   protected readonly UKURAN_LABEL = ['50x30', '60x40', '70x50', '40x30'];
   protected readonly MODUL = ['Akun', 'Jadwal Dokter', 'Master Poli', 'Master Lab', 'Master Tindakan', 'Master Kamar', 'Profil Outlet', 'Pengaturan Cetak', 'Backup', 'Kasir'];
   protected readonly tab = signal<Tab>('profil');
@@ -127,10 +161,20 @@ export class PengaturanCabang {
         case 'profil': this.profil.set(await this.api.get<Profil>('/admin/profil')); break;
         case 'cetak': this.cetak.set(await this.api.get<Cetak>('/pengaturan-cetak')); break;
         case 'backup': this.backup.set(await this.api.get<Backup[]>('/admin/backup')); break;
+        case 'satusehat': this.ss.set(await this.api.get<StatusSatuSehat>('/satusehat/status')); break;
         case 'audit': this.audit.set(await this.api.get<Audit[]>(`/admin/audit${this.modul() ? '?modul=' + encodeURIComponent(this.modul()) : ''}`)); break;
       }
     } catch (e) { this.galat.set(e instanceof ApiError ? e.message : 'Data gagal dimuat.'); }
   }
+
+  /** Tes akses SATUSEHAT: token baru + baca Organization milik klinik (tanpa mengirim data). */
+  protected async tesSatuSehat() {
+    this.proses.set(true); this.galat.set(''); this.tesSs.set(null);
+    try { this.tesSs.set(await this.api.post<TesSatuSehat>('/satusehat/tes', {})); }
+    catch (e) { this.galat.set(e instanceof ApiError ? e.message : 'Tes akses SATUSEHAT gagal.'); }
+    finally { this.proses.set(false); }
+  }
+  protected jamToken(iso: string) { return new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }); }
 
   protected simpanProfil(p: Profil) {
     return this.jalankan(async () => this.profil.set(await this.api.put<Profil>('/admin/profil', { alamat: p.alamat, telepon: p.telepon })), 'Profil outlet tersimpan.');

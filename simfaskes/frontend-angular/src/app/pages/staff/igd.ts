@@ -11,6 +11,7 @@ import { ICD10 } from '../../data/klinik-data';
 import { FormInformedConsent, RiwayatBerobat } from '../../shared/rekam-medis';
 import { ResepLayananPasien } from '../../shared/resep-layanan';
 import { PilihPenjamin } from '../../shared/pilih-penjamin';
+import { HasilSplitBayar, SplitBayar } from '../../shared/split-bayar';
 import { RincianTagihan } from '../../shared/tagihan-layanan';
 import { TindakanLayanan } from '../../shared/tindakan-layanan';
 import { TagihanLayanan } from '../../shared/tagihan-layanan';
@@ -23,7 +24,7 @@ const CARA_DATANG = ['Datang sendiri', 'Diantar keluarga', 'Ambulans', 'Rujukan'
 // pendaftaran cepat → triase warna + tanda vital (perawat/dokter) → penanganan (dokter) → disposisi → bayar di kasir.
 @Component({
   selector: 'app-igd',
-  imports: [FormsModule, LucideAngularModule, PageHeader, Kosong, RiwayatBerobat, FormInformedConsent, ResepLayananPasien, TindakanLayanan, TagihanLayanan, LabLayananPasien, PilihPenjamin],
+  imports: [FormsModule, LucideAngularModule, PageHeader, Kosong, RiwayatBerobat, FormInformedConsent, ResepLayananPasien, TindakanLayanan, TagihanLayanan, LabLayananPasien, PilihPenjamin, SplitBayar],
   template: `
     <app-page-header judul="IGD" sub="Instalasi Gawat Darurat 24 jam: triase, penanganan, dan disposisi.">
       @if (punya('Pendaftaran') || punya('Perawat')) {
@@ -260,13 +261,11 @@ const CARA_DATANG = ['Datang sendiri', 'Diantar keluarga', 'Ambulans', 'Rujukan'
               }
               @if (g.status === 'SELESAI') {
                 <p class="text-success font-semibold">Lunas · {{ g.metodeBayar }} · dibayar pasien {{ rupiah(g.dibayarPasien) }}</p>
-                @if (punya('Kasir')) { <button type="button" class="btn btn-xs btn-outline mt-1" (click)="slipPenilaian('IGD', g.id)">Slip penilaian pasien</button> }
+                @if (punya('Kasir')) { <button type="button" class="btn btn-xs btn-outline mt-1" (click)="router.navigate(['/staff/cetak/struk-klinik', 'IGD', g.id])">Struk</button> }
               } @else if (punya('Kasir')) {
+                @if ((tagihanIgd()?.totalPasien ?? 0) > 0) { <div class="mt-2"><app-split-bayar [total]="tagihanIgd()!.totalPasien" (berubah)="splitIgd.set($event)" /></div> }
                 <div class="flex gap-2 mt-2">
-                  @if ((tagihanIgd()?.totalPasien ?? 1) > 0) {
-                    <select class="select select-sm" name="metodeIgd" [(ngModel)]="metode">@for (m of metodeBayar; track m) { <option [value]="m">{{ m }}</option> }</select>
-                  }
-                  <button type="button" class="btn btn-sm btn-primary" [disabled]="proses()" (click)="bayar(g)">Catat pembayaran</button>
+                  <button type="button" class="btn btn-sm btn-primary" [disabled]="proses() || ((tagihanIgd()?.totalPasien ?? 0) > 0 && !splitIgd()?.valid)" (click)="bayar(g)">Catat pembayaran</button>
                 </div>
               } @else { <p class="text-base-content/70">Menunggu pembayaran di kasir.</p> }
             </div>
@@ -319,9 +318,8 @@ export class IgdPage {
   protected dis = { disposisi: 'PULANG', kamarId: null as number | null, catatan: '', penjaminPasienId: null as number | null, penjaminKategori: null as string | null };
   /** Rincian tagihan IGD terbaru (per penjamin) untuk kasir: total yang dibayar pasien sendiri. */
   protected readonly tagihanIgd = signal<RincianTagihan | null>(null);
-  private readonly router = inject(Router);
-  /** Slip penilaian kepuasan (QR + link) untuk kunjungan yang sudah dibayar; tab yang sama. */
-  protected slipPenilaian(konteks: string, id: number) { this.router.navigate(['/staff/cetak/penilaian', konteks, id]); }
+  protected readonly router = inject(Router);
+  protected readonly splitIgd = signal<HasilSplitBayar | null>(null);
   protected metode = METODE_BAYAR[0];
   private idForm: number | null = null;
 
@@ -467,8 +465,11 @@ export class IgdPage {
     }, `Disposisi ${g.nomor}: ${this.labelDisposisi(this.dis.disposisi)}.`);
   }
 
-  protected bayar(g: Igd) {
-    return this.jalankan(() => this.api.post<Igd>(`/igd/${g.id}/bayar`, { metode: this.metode }), `Pembayaran IGD ${g.nomor} tercatat.`);
+  protected async bayar(g: Igd) {
+    const pembayaran = (this.tagihanIgd()?.totalPasien ?? 0) > 0 ? this.splitIgd()?.baris ?? null : null;
+    await this.jalankan(() => this.api.post<Igd>(`/igd/${g.id}/bayar`, { metode: 'Tunai', pembayaran }), `Pembayaran IGD ${g.nomor} tercatat.`);
+    // Lunas → struk langsung tampil (cetak otomatis sesuai pengaturan printer; QR penilaian di bawah struk).
+    if (!this.galat()) this.router.navigate(['/staff/cetak/struk-klinik', 'IGD', g.id]);
   }
 
   private async muatKamar() {

@@ -494,6 +494,8 @@ docs/Laporan_File_Proyek_SimFaskes_19-11-2026.pdf
 
 # Hasil build untuk jalankan-erp.ps1
 .erp-run/
+.erp-db/
 
 # Token sinkron cabang (rahasia, jangan di-commit)
 token-sinkron.json
+satusehat.json

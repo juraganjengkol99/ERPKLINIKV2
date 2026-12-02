@@ -185,11 +185,12 @@ export class Klinik {
   // ---- Kasir dan farmasi (dihitung dan dicatat di server) ----
 
   /** Catat pembayaran. Server menghitung tagihan dari tarif poli dan master obat/lab. */
-  async bayar(id: number, tiket: string, metode: string) {
+  async bayar(id: number, tiket: string, metode: string, pembayaran: { metode: string; jumlah: number; noReferensi: string | null }[] | null = null) {
     try {
-      const hasil = await this.api.post<{ dibayarPasien: number; penjamin: string }>(`/pelayanan/${id}/bayar`, { metode });
+      // Split payment: baris pembayaran (metode, nominal, no. referensi) divalidasi server; tanpa baris = alur lama satu metode.
+      const hasil = await this.api.post<{ dibayarPasien: number; penjamin: string; kembalian: number }>(`/pelayanan/${id}/bayar`, { metode, pembayaran });
       await this.muatKunjungan();
-      this.beriTahu(`Pembayaran ${tiket} tercatat (Rp${hasil.dibayarPasien.toLocaleString('id-ID')}).`);
+      this.beriTahu(`Pembayaran ${tiket} tercatat (Rp${hasil.dibayarPasien.toLocaleString('id-ID')})${hasil.kembalian ? ` · kembalian Rp${hasil.kembalian.toLocaleString('id-ID')}` : ''}.`);
       return true;
     } catch (err) {
       this.beriTahu(err instanceof ApiError ? err.message : 'Pembayaran gagal dicatat.', 'error');

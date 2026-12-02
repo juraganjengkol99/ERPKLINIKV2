@@ -1,5 +1,7 @@
 # Serah Terima Proyek SimFaskes untuk Claude (sesi baru)
 
+> **Usang sejak 2 Des 2026.** Baca dulu `docs/SERAH_TERIMA_AI.md` (versi terbaru untuk Claude/Codex). File ini disimpan untuk detail lama.
+
 Dokumen ini berisi semua konteks yang dibutuhkan untuk melanjutkan proyek. Baca sampai habis sebelum mengubah apa pun.
 Keadaan per **28 November 2026 dini hari** (pembaruan dari versi 27 Nov siang). File ini **tidak berisi password atau kunci**.
 

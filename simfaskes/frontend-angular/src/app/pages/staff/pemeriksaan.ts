@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, input, signal } from '@angular/core';
+import { Component, effect, OnInit, computed, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { LucideAngularModule, Plus, Trash2 } from 'lucide-angular';
@@ -76,6 +76,27 @@ export class FormPeriksa implements OnInit {
   protected readonly proses = signal(false);
 
   protected readonly hasilLab = computed(() => this.k().labOrders.filter((l) => l.valid));
+  /** Hasil lab lama yang diperiksa ulang (retest). */
+  protected readonly riwayatLab = signal<{ pemeriksaanLabId: number; hasilLama: string; alasan: string; oleh: string }[]>([]);
+  private readonly muatRiwayatLab = effect(() => {
+    const id = this.k().id, n = this.k().labOrders.reduce((a, l) => a + (l.periksaUlang ?? 0), 0);
+    if (!n) { this.riwayatLab.set([]); return; }
+    this.api.get<{ pemeriksaanLabId: number; hasilLama: string; alasan: string; oleh: string }[]>(`/pelayanan/${id}/lab/riwayat`)
+      .then((r) => this.riwayatLab.set(r)).catch(() => this.riwayatLab.set([]));
+  });
+  protected riwayatDari(labId: number) { return this.riwayatLab().filter((r) => r.pemeriksaanLabId === labId); }
+
+  /** Retest tanpa biaya: hasil lama disimpan, pasien kembali ke antrean laboratorium. */
+  protected async periksaUlang(labId: number, nama: string) {
+    const alasan = prompt(`Alasan periksa ulang ${nama} (mis. hasil tidak sesuai klinis):`);
+    if (!alasan?.trim()) return;
+    this.galat.set('');
+    try {
+      await this.api.post(`/pelayanan/${this.k().id}/lab/${labId}/periksa-ulang`, { alasan });
+      await this.klinik.muatKunjungan();
+      this.klinik.beriTahu(`${nama} diperiksa ulang. Pasien dikirim kembali ke laboratorium.`);
+    } catch (e) { this.galat.set(e instanceof ApiError ? e.message : 'Gagal meminta periksa ulang.'); }
+  }
   protected readonly punyaAlergi = punyaAlergi;
   protected readonly vital = computed(() => {
     const v = this.k().vital;

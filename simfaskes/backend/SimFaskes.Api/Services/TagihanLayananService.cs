@@ -27,6 +27,8 @@ public static class JenisBaris
     public const string Bhp = "BHP";
     public const string Tindakan = "TINDAKAN";
     public const string Lab = "LAB";
+    /// <summary>Item non-medis dari kasir (selalu dibayar pasien).</summary>
+    public const string Admin = "ADMIN";
 }
 
 /// <summary>
@@ -157,6 +159,11 @@ public static class TagihanLayanan
     {
         var pribadi = await db.ItemPribadi.AsNoTracking().Where(p => p.FacilityId == facilityId && p.Konteks == konteks && p.RefId == refId && p.Aktif)
             .Select(p => p.Kunci).ToListAsync();
+        // Item non-medis dari kasir (biaya administrasi, materai): selalu dibayar pasien.
+        var tambahan = await db.ItemTambahanTagihan.AsNoTracking().Where(t => t.FacilityId == facilityId && t.Konteks == konteks && t.RefId == refId)
+            .OrderBy(t => t.Id).ToListAsync();
+        baris = [.. baris, .. tambahan.Select(t => new BarisTagihan(JenisBaris.Admin, t.Nama, "non-medis", t.Jumlah, t.Harga, t.Harga * t.Jumlah, t.Waktu,
+            Kunci: $"ADMIN:{t.Id}", Kategori: KategoriPenjamin.Pribadi))];
         var hasil = baris.Select(b =>
         {
             if (pribadi.Contains(b.Kunci)) return b with { Kategori = KategoriPenjamin.Pribadi, Penjamin = LabelPenjamin(KategoriPenjamin.Pribadi, null), Pribadi = true };

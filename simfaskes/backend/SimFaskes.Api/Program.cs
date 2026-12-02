@@ -24,6 +24,10 @@ builder.Services.AddHttpClient("cloud", c =>
     if (!string.IsNullOrWhiteSpace(opsiOutlet.SyncToken)) c.DefaultRequestHeaders.Add("X-Outlet-Token", opsiOutlet.SyncToken);
 });
 builder.Services.AddHttpClient("portal", c => c.Timeout = TimeSpan.FromSeconds(20));
+// Bridging SATUSEHAT (Kemenkes): kredensial dari variabel lingkungan SatuSehat__* (diisi jalankan-erp.ps1 dari satusehat.json lokal).
+builder.Services.Configure<SatuSehatOptions>(builder.Configuration.GetSection("SatuSehat"));
+builder.Services.AddHttpClient("satusehat", c => c.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddSingleton<SatuSehatClient>();
 // Sinkron dua arah: lokal → pusat (antrean kiriman), pusat → lokal (tarik data master: polling + pemberitahuan WebSocket).
 builder.Services.AddSingleton<SinkronCloudService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SinkronCloudService>());
@@ -81,6 +85,7 @@ builder.Services.AddScoped<KunjunganService>();
 builder.Services.Configure<OngkirOptions>(builder.Configuration.GetSection("Apotek:Ongkir"));
 builder.Services.AddScoped<ApotekService>();
 builder.Services.AddScoped<PelayananService>();
+builder.Services.AddScoped<InvoiceTagihanService>();
 builder.Services.AddScoped<RawatInapService>();
 builder.Services.AddScoped<TindakanService>();
 

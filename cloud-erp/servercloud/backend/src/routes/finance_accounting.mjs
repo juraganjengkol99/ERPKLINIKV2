@@ -1,6 +1,15 @@
 import { isKeuanganUser, isOwnerUser } from '../core/pengadaan.mjs';
 export function registerFinanceAccountingRoutes(router, repo) {
   // Keuangan: Kas & Bank
+  // GET /api/finance/payment-lines?date=2026-12-01&outletId=...  -> rincian pembayaran per metode dari kasir cabang (split payment) untuk rekonsiliasi
+  router.get('/api/finance/payment-lines', ({ query }) => {
+    const tgl = query.get('date'), outletId = query.get('outletId');
+    const baris = (repo.state.paymentLines || []).filter((p) => (!tgl || String(p.paidAt).startsWith(tgl)) && (!outletId || p.outletId === outletId));
+    const perMetode = {};
+    for (const p of baris.filter((x) => x.status === 'Aktif')) perMetode[p.method] = (perMetode[p.method] || 0) + p.amountRp;
+    return { lines: baris.slice(0, 2000), perMethod: perMetode };
+  }, { module: 'KE', action: 'view' });
+
   router.get('/api/finance/accounts', () => ({
     accounts: repo.state.cashBankAccounts,
     transactions: repo.state.cashTransactions

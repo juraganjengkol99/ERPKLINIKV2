@@ -38,6 +38,8 @@ public static class KategoriTarif
     public const string Kamar = "Kamar";
     public const string Igd = "IGD";
     public const string Visite = "Visite";
+    /// <summary>Biaya non-medis (administrasi, materai) yang bisa ditambahkan kasir ke tagihan.</summary>
+    public const string Administrasi = "Administrasi";
 }
 
 /// <summary>

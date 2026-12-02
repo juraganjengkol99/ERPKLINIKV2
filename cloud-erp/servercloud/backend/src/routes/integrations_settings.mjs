@@ -460,6 +460,28 @@ export function registerIntegrationsReportsSettingsRoutes(router, repo) {
         repo.appendSyncLog({ id: item.id, direction: 'LOKAL -> CLOUD', outlet: outlet.name, entityType: item.entityType, summary: item.summary || '', status: hasil.ok ? 'Tersinkron' : `Ditolak: ${hasil.alasan}` });
         return true;
       }
+      case 'Rincian Pembayaran':
+      case 'Rincian Pembayaran Batal': {
+        // Split payment: rincian per baris pembayaran (metode, nominal, no. referensi) untuk rekonsiliasi Keuangan. Idempoten per (cabang, ref).
+        repo.state.paymentLines ??= [];
+        const batal = item.entityType === 'Rincian Pembayaran Batal';
+        if (data?.ref) {
+          if (batal) {
+            for (const p of repo.state.paymentLines) if (p.ref === data.ref && p.outletId === outlet.outletId && p.status === 'Aktif') { p.status = 'Batal'; p.cancelledAt = repo.nowIsoMinute(); p.cancelReason = data.alasan || null; }
+          } else if (!repo.state.paymentLines.some((p) => p.ref === data.ref && p.outletId === outlet.outletId && p.status === 'Aktif')) {
+            for (const b of Array.isArray(data.baris) ? data.baris : []) {
+              repo.state.paymentLines.unshift({
+                id: `PL-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase(), ref: data.ref, outletId: outlet.outletId, outlet: outlet.name,
+                nomor: data.nomor || '-', context: data.konteks || '-', paidAt: data.waktu || repo.nowIsoMinute(), method: b.metode, amountRp: Number(b.nominal || 0),
+                receivedRp: Number(b.diterima || 0), changeRp: Number(b.kembalian || 0), reference: b.noReferensi || null, status: 'Aktif'
+              });
+            }
+            if (repo.state.paymentLines.length > 50000) repo.state.paymentLines.length = 50000;
+          }
+        }
+        repo.appendSyncLog({ id: item.id, direction: 'LOKAL -> CLOUD', outlet: outlet.name, entityType: item.entityType, summary: item.summary || '', status: 'Tersinkron' });
+        return true;
+      }
       case 'Penilaian Pasien': {
         // Penilaian kepuasan pasien dari cabang → modul survei Marketing & CRM (komentar hanya terlihat di ERP). Idempoten per (cabang, ref).
         repo.state.satisfactionSurveys ??= [];
@@ -586,6 +608,12 @@ export function registerIntegrationsReportsSettingsRoutes(router, repo) {
   }), { module: 'PS', action: 'view' });
 
   router.put('/api/settings/general', ({ body, user }) => {
+    if (body.ppnPersen !== undefined) {
+      const t = Number(body.ppnPersen);
+      if (!Number.isFinite(t) || t < 0 || t > 100) return { status: 400, body: { message: 'Tarif PPN harus angka 0 sampai 100 (%).' } };
+      body.ppnPersen = t;
+    }
+    for (const k of ['companyEmail', 'companyWebsite']) if (body[k] !== undefined) body[k] = String(body[k] || '').trim().slice(0, 150);
     Object.assign(repo.state.generalSettings, body);
     repo.bumpMasterVersion();
     repo.appendAudit(user, 'Pengaturan Sistem', 'UPDATE_GENERAL_SETTINGS', 'Memperbarui profil grup & referensi umum');

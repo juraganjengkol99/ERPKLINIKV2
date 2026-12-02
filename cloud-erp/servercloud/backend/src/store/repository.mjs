@@ -94,6 +94,41 @@ export class StoreRepository {
       current.topicVersions = { ...(current.topicVersions || {}), tarif: current.masterVersion };
       current.migrasi.konteksTindakan = true;
     }
+    // Kategori tarif non-medis "Administrasi" (dipilih kasir di invoice tagihan, selalu dibayar pasien): contoh awal, sekali.
+    if (!current.migrasi.tarifAdministrasi) {
+      current.systemTariffs ??= [];
+      for (const t of [
+        { id: 'TRF-ADM-01', code: 'ADM-UMUM-01', name: 'Biaya Administrasi', category: 'Administrasi', basePriceRp: 10000, bpjsTariffRp: 0, applicableTo: 'Semua Klinik', status: 'Aktif' },
+        { id: 'TRF-ADM-02', code: 'ADM-MTR-01', name: 'Materai', category: 'Administrasi', basePriceRp: 10000, bpjsTariffRp: 0, applicableTo: 'Semua Klinik', status: 'Aktif' },
+      ]) if (!current.systemTariffs.some((x) => x.code === t.code)) current.systemTariffs.push(t);
+      current.masterVersion = Number(current.masterVersion || 0) + 1;
+      current.topicVersions = { ...(current.topicVersions || {}), tarif: current.masterVersion };
+      current.migrasi.tarifAdministrasi = true;
+    }
+    // Tambah alternatif merek Amoxicillin kaplet untuk substitusi kasir di outlet.
+    // Kode pusat berbeda, tetapi zat aktif/kekuatan/bentuk sama; outlet memvalidasi kesetaraannya.
+    if (!current.migrasi.obatSetaraAmoxicillinKaplet) {
+      current.inventoryItems ??= [];
+      const alternatif = { code: 'KFA-93006', name: 'Amoxicillin Merek B 500mg Kaplet', category: 'Antibiotik', dosageForm: 'Kaplet', activeIngredient: 'Amoxicillin', strength: '500 mg', stokAwalOutlet: 200, centralStock: 3200, minStock: 600, unit: 'Tablet', price: 'Rp 1.300', hnaPrice: 1000, hetPrice: 1600, expiredDate: '2028-07-01', isNarcotic: false, status: 'Aktif' };
+      if (!current.inventoryItems.some((x) => x.code === alternatif.code)) current.inventoryItems.push(alternatif);
+      current.masterVersion = Number(current.masterVersion || 0) + 1;
+      current.topicVersions = { ...(current.topicVersions || {}), obat: current.masterVersion };
+      current.migrasi.obatSetaraAmoxicillinKaplet = true;
+    }
+    // Versi awal alternatif mungkin sudah tersimpan sebelum stok awal outlet ditambahkan.
+    // Lengkapi sekali dan beri tahu cabang untuk menarik ulang master obat.
+    if (!current.migrasi.stokAwalObatSetaraAmoxicillin) {
+      const alternatif = (current.inventoryItems || []).find((x) => x.code === 'KFA-93006');
+      if (alternatif) {
+        alternatif.activeIngredient = 'Amoxicillin';
+        alternatif.strength = '500 mg';
+        alternatif.dosageForm = 'Kaplet';
+        alternatif.stokAwalOutlet = 200;
+        current.masterVersion = Number(current.masterVersion || 0) + 1;
+        current.topicVersions = { ...(current.topicVersions || {}), obat: current.masterVersion };
+      }
+      current.migrasi.stokAwalObatSetaraAmoxicillin = true;
+    }
     if (!current.migrasi.purchasingPisahGudang) {
       const pu = (current.rolePermissions || []).find((r) => r.role === 'Manajer Purchasing & Logistik');
       if (pu?.matrix?.IN) {

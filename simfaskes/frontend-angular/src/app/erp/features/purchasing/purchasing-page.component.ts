@@ -2,14 +2,14 @@ import { Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { CloudStateService } from '../../core/services/cloud-state.service';
 import { SlideDrawerComponent } from '../../shared/components/slide-drawer.component';
 import { IdrPipe } from '../../shared/pipes/idr.pipe';
-import { PoFormComponent } from './forms/po-form.component';
 import { ReturnFormComponent } from './forms/return-form.component';
 import { SupplierFormComponent } from './forms/supplier-form.component';
+import { PoDraftLama, PoEditorComponent } from './po-editor.component';
 
 interface SupplierItem {
   id: string;
@@ -45,6 +45,13 @@ interface PoItem {
   target: string;
   status: string;
   lines?: Array<{ code: string; name: string; qty: number; priceRp: number }>;
+  prId?: string | null;
+  shippingMethod?: string | null;
+  paymentTerms?: string | null;
+  ppnPersen?: number;
+  discountRp?: number;
+  shippingCostRp?: number;
+  createdByName?: string | null;
 }
 
 interface GrnItem {
@@ -74,7 +81,7 @@ interface ReturnItem {
 @Component({
   selector: 'app-purchasing-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, SlideDrawerComponent, IdrPipe, PoFormComponent, ReturnFormComponent, SupplierFormComponent],
+  imports: [CommonModule, FormsModule, SlideDrawerComponent, IdrPipe, PoEditorComponent, ReturnFormComponent, SupplierFormComponent],
   template: `
     @if (sub === 'permintaan-pembelian') {
       @if (prProses; as pp) {
@@ -89,7 +96,7 @@ interface ReturnItem {
             </label>
             <label>Jumlah <input type="number" min="1" [(ngModel)]="pp.qty" /></label>
             <label>Harga satuan (Rp, sebelum PPN) <input type="number" min="1" [(ngModel)]="pp.priceRp" /></label>
-            <label>Total + PPN 11% <input [value]="(pp.qty * pp.priceRp * 1.11) | idr" disabled /></label>
+            <label>Total + PPN {{ ppnPersen }}% <input [value]="(pp.qty * pp.priceRp * (1 + ppnPersen / 100)) | idr" disabled /></label>
           </div>
           <div class="inline-form-actions">
             <button class="ib" type="button" (click)="prProses = null">Batal</button>
@@ -132,14 +139,15 @@ interface ReturnItem {
       </div>
 
     } @else if (sub === 'purchase-order') {
-      @if (showPoDrawer) {
-        <app-po-form [model]="poForm" [suppliers]="suppliers" [outlets]="state.outlets()" (submitted)="createPo()" (cancelled)="showPoDrawer = false" />
+      @if (editorPo) {
+        <!-- Editor bergaya dokumen: komponen yang sama dengan hasil cetak/PDF -->
+        <app-po-editor [poLama]="editorPo === 'baru' ? null : editorPo" (tersimpan)="poTersimpan()" (batal)="editorPo = null" />
       }
       <div class="panel">
         <h2>
           Daftar Purchase Order (PO) ke PBF & Supplier
           <span class="sp"></span>
-          <button class="e-btn e-btn-sm" type="button" (click)="showPoDrawer = true">+ Buat PO Baru</button>
+          <button class="e-btn e-btn-sm" type="button" (click)="editorPo = 'baru'">+ Buat PO Baru</button>
         </h2>
         <div class="tw">
           <table>
@@ -159,6 +167,7 @@ interface ReturnItem {
                     @if (po.status === 'Disetujui') {
                       <button class="e-btn e-btn-sm" type="button" (click)="kirimPo(po)">Kirim ke supplier</button>
                     }
+                    @if (po.status === 'Draft') { <button class="e-btn e-btn-sm" type="button" (click)="editorPo = $any(po); detailPo = null">Edit draft</button> }
                     <button class="ib e-btn-sm" type="button" (click)="detailPo = po">Detail</button>
                   </td>
                 </tr>
@@ -261,6 +270,13 @@ interface ReturnItem {
         <div class="row"><span>Tujuan</span><b>{{ po.target }}</b></div>
         <div class="row"><span>Status</span><span class="pill info">{{ po.status }}</span></div>
         <div class="row"><span>Total (+PPN)</span><b>{{ po.totalRp | idr }}</b></div>
+        <!-- Dokumen PO A4: PO yang belum disetujui tercetak dengan watermark DRAFT -->
+        <div class="row" style="gap:8px; justify-content:flex-start">
+          <button class="e-btn e-btn-sm" type="button" (click)="cetakPo(po)">Cetak</button>
+          <button class="ib e-btn-sm" type="button" (click)="unduhPdf(po)">Unduh PDF</button>
+          @if (po.status === 'Draft') { <button class="ib e-btn-sm" type="button" (click)="editorPo = $any(po); detailPo = null">Edit draft</button> }
+          @if (!['Disetujui', 'Dikirim ke Supplier', 'Diterima Sebagian', 'Diterima Lengkap'].includes(po.status)) { <small class="hint-text">Belum disetujui: dokumen bertanda DRAFT.</small> }
+        </div>
         <div class="tw" style="margin-top:12px">
           <table>
             <thead><tr><th>Kode</th><th>Item</th><th class="num">Qty</th><th class="num">Harga</th></tr></thead>
@@ -278,7 +294,10 @@ interface ReturnItem {
 export class PurchasingPageComponent implements OnInit, OnDestroy {
   private readonly route = inject(ActivatedRoute);
   private readonly http = inject(HttpClient);
+  private readonly router = inject(Router);
   readonly state = inject(CloudStateService);
+  /** Editor dokumen PO: 'baru' atau draft yang dibuka kembali. */
+  editorPo: 'baru' | PoDraftLama | null = null;
   private subRoute?: Subscription;
 
   sub = 'permintaan-pembelian';
@@ -291,9 +310,7 @@ export class PurchasingPageComponent implements OnInit, OnDestroy {
   showPrDrawer = false;
   prForm = { itemCode: 'KFA-93005', qty: 500, reason: 'Penambahan buffer stok Gudang Pusat' };
 
-  showPoDrawer = false;
   detailPo: PoItem | null = null;
-  poForm = { supplierId: 'SUP-01', target: 'Gudang Pusat', itemCode: 'KFA-93001', itemName: 'Amoxicillin 500mg Kaplet', qty: 1000, priceRp: 1200 };
 
   grnForm = { poNumber: '', invoiceNo: '', dueDate: '2026-12-27' };
 
@@ -301,7 +318,9 @@ export class PurchasingPageComponent implements OnInit, OnDestroy {
   retForm = { supplier: 'PT Kimia Farma Trading', itemCode: 'KFA-93001', itemName: 'Amoxicillin 500mg Kaplet', batchNo: 'AMX-2601A', qty: 20, reason: 'Kemasan rusak' };
 
   showSupplierDrawer = false;
-  supForm = { name: '', pbfLicense: '', npwp: '', pic: '', phone: '', paymentTerms: 'TOP 30' };
+  supForm = { name: '', pbfLicense: '', npwp: '', pic: '', phone: '', email: '', address: '', paymentTerms: 'TOP 30' };
+  /** Tarif PPN (%) dari Pengaturan Sistem, untuk perkiraan total di form PO. */
+  ppnPersen = 0;
 
   get receivablePos(): PoItem[] {
     return this.pos.filter((p) => p.status === 'Disetujui' || p.status === 'Dikirim');
@@ -319,6 +338,7 @@ export class PurchasingPageComponent implements OnInit, OnDestroy {
   }
 
   private loadAll(): void {
+    this.http.get<{ ppnPersen: number }>(`${this.state.apiBase}/purchasing/ppn`).subscribe({ next: (r) => (this.ppnPersen = Number(r?.ppnPersen) || 0) });
     this.http.get<SupplierItem[]>(`${this.state.apiBase}/purchasing/suppliers`).subscribe({ next: (l) => (this.suppliers = l || []) });
     this.http.get<PrItem[]>(`${this.state.apiBase}/purchasing/prs`).subscribe({ next: (l) => (this.prs = l || []) });
     this.http.get<PoItem[]>(`${this.state.apiBase}/purchasing/pos`).subscribe({
@@ -355,23 +375,6 @@ export class PurchasingPageComponent implements OnInit, OnDestroy {
     });
   }
 
-  createPo(): void {
-    this.http
-      .post<PoItem>(`${this.state.apiBase}/purchasing/pos`, {
-        supplierId: this.poForm.supplierId,
-        target: this.poForm.target,
-        lines: [{ code: this.poForm.itemCode, name: this.poForm.itemName, qty: this.poForm.qty, priceRp: this.poForm.priceRp }]
-      })
-      .subscribe({
-        next: (created) => {
-          this.pos = [created, ...this.pos];
-          this.showPoDrawer = false;
-          this.state.showToast(`PO ${created.poNumber} dibuat, menunggu approval Keuangan`);
-        },
-        error: (e) => this.state.showToast(e?.error?.message || 'Gagal membuat PO')
-      });
-  }
-
   prProses: { pr: PrItem; supplierId: string; qty: number; priceRp: number } | null = null;
 
   prosesPr(pr: PrItem): void {
@@ -400,6 +403,22 @@ export class PurchasingPageComponent implements OnInit, OnDestroy {
       next: (u) => { pr.status = u.status; this.state.showToast(`${pr.id} ditolak`); },
       error: (e) => this.state.showToast(e?.error?.message || 'Gagal menolak PR')
     });
+  }
+
+  /** Halaman cetak A4 PO (tab yang sama). */
+  cetakPo(po: PoItem): void {
+    this.router.navigate(['/cetak/purchase-order', po.poNumber]);
+  }
+
+  /** Unduh PDF: halaman cetak (komponen dokumen yang sama) langsung membuat PDF-nya. */
+  unduhPdf(po: PoItem): void {
+    this.router.navigate(['/cetak/purchase-order', po.poNumber], { queryParams: { unduh: 1 } });
+  }
+
+  /** Draft disimpan / PO diajukan dari editor: tutup editor dan muat ulang daftar. */
+  poTersimpan(): void {
+    this.editorPo = null;
+    this.loadAll();
   }
 
   kirimPo(po: PoItem): void {

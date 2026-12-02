@@ -32,3 +32,29 @@ public class PenilaianKunjungan
     /// <summary>LINK (dari ponsel pasien) atau TABLET (diisi di tablet kasir).</summary>
     public string? Kanal { get; set; }
 }
+
+/// <summary>
+/// Satu baris pembayaran (split payment): satu tagihan bisa dibayar beberapa metode. Nominal = bagian tagihan yang dilunasi baris ini;
+/// untuk tunai, Diterima = uang yang diserahkan pasien dan Kembalian = Diterima − Nominal (kembalian hanya dari tunai).
+/// Konteks: RJ (kunjungan), IGD, RI (rawat inap), APT (penjualan apotek). Batal = dibatalkan lewat koreksi/void.
+/// </summary>
+public class BarisPembayaran
+{
+    public long Id { get; set; }
+    public int FacilityId { get; set; }
+    public string Konteks { get; set; } = "";
+    public int RefId { get; set; }
+    public string Nomor { get; set; } = "";
+    /// <summary>Kode metode dari master metode bayar: TUNAI, QRIS, DEBIT, KREDIT, TRANSFER.</summary>
+    public string Metode { get; set; } = "";
+    public decimal Nominal { get; set; }
+    public decimal Diterima { get; set; }
+    public decimal Kembalian { get; set; }
+    /// <summary>Nomor referensi (approval EDC, ID transaksi QRIS, nomor transfer). Wajib untuk non-tunai.</summary>
+    public string? NoReferensi { get; set; }
+    public int? ShiftId { get; set; }
+    public DateTime Waktu { get; set; } = DateTime.Now;
+    public string? OlehUserId { get; set; }
+    public bool Batal { get; set; }
+    public DateTime? DibatalkanPada { get; set; }
+}

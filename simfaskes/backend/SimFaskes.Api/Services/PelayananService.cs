@@ -12,7 +12,11 @@ public class PelayananService(AppDbContext db, KunjunganService kunjungan, Tinda
     public const int BatasUkuranDetail = 64 * 1024;
 
     /// <summary>Kunci yang hanya boleh diisi server (lewat pembayaran dan penyerahan obat).</summary>
-    public static readonly string[] KunciServer = ["dibayar", "metode", "total", "obatDiserahkan", "catatanKasir"];
+    public static readonly string[] KunciServer = ["dibayar", "metode", "total", "obatDiserahkan", "catatanKasir", "labLunas"];
+
+    /// <summary>Id pemeriksaan lab rawat jalan yang sudah dibayar dulu di kasir (kunci server "labLunas").</summary>
+    public static HashSet<int> LabLunas(JsonObject detail) =>
+        (detail["labLunas"] as JsonArray ?? []).Select(x => x is JsonValue v && v.TryGetValue<int>(out var i) ? i : 0).Where(i => i > 0).ToHashSet();
 
     public async Task<JsonObject> BacaDetailAsync(int kunjunganId)
     {
@@ -24,6 +28,9 @@ public class PelayananService(AppDbContext db, KunjunganService kunjungan, Tinda
     public async Task SimpanDetailAsync(int kunjunganId, JsonObject perubahan, string userId, bool dariServer = false)
     {
         var detail = await BacaDetailAsync(kunjunganId);
+        // Order lab dari petugas/dokter: hasil hanya boleh diisi bila sudah dibayar (pasien umum) atau ditanggung penjamin;
+        // hasil yang sudah divalidasi hanya bisa diulang lewat "Periksa ulang"; pemeriksaan yang sudah dibayar tidak bisa dihapus.
+        if (!dariServer && perubahan["labOrders"] is JsonArray labBaru) await CekOrderLabAsync(kunjunganId, detail, labBaru);
         foreach (var (kunci, nilai) in perubahan)
         {
             if (!dariServer && KunciServer.Contains(kunci)) continue;
@@ -46,6 +53,116 @@ public class PelayananService(AppDbContext db, KunjunganService kunjungan, Tinda
         await db.SaveChangesAsync();
     }
 
+    private static string Teks(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+    private static bool Benar(JsonNode? n) => n is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+    private static int IdLab(JsonNode? n) => n?["id"] is JsonValue v && v.TryGetValue<int>(out var i) ? i : 0;
+
+    /// <summary>Aturan "bayar dulu → periksa → hasil" untuk lab rawat jalan (pasien Umum).</summary>
+    private async Task CekOrderLabAsync(int kunjunganId, JsonObject detailLama, JsonArray labBaru)
+    {
+        var lama = (detailLama["labOrders"] as JsonArray ?? []).Where(x => IdLab(x) > 0).ToDictionary(IdLab, x => x!);
+        var baru = labBaru.Where(x => IdLab(x) > 0).ToDictionary(IdLab, x => x!);
+        var lunas = LabLunas(detailLama);
+        foreach (var (id, l) in lama)
+        {
+            if (lunas.Contains(id) && !baru.ContainsKey(id))
+                throw new AturanException(409, $"Pemeriksaan {Teks(l["nama"])} sudah dibayar, tidak bisa dihapus dari order.");
+            if (Benar(l["valid"]) && (!baru.TryGetValue(id, out var b) || !Benar(b["valid"]) || Teks(b["hasil"]) != Teks(l["hasil"])))
+                throw new AturanException(409, $"Hasil {Teks(l["nama"])} sudah divalidasi. Untuk mengubahnya pakai \"Periksa ulang\".");
+        }
+        var perluBayar = baru.Where(x => (Benar(x.Value["valid"]) || Teks(x.Value["hasil"]).Trim() != "")
+            && !(lama.TryGetValue(x.Key, out var l) && Benar(l["valid"])) && !lunas.Contains(x.Key)).ToList();
+        if (perluBayar.Count == 0) return;
+        var penjamin = await db.Kunjungan.Where(k => k.Id == kunjunganId).Select(k => k.Penjamin).FirstAsync();
+        if (KategoriPenjamin.Menanggung(penjamin)) return;   // BPJS / asuransi menanggung lab: boleh langsung diperiksa
+        throw new AturanException(409, $"Biaya lab ({string.Join(", ", perluBayar.Select(x => Teks(x.Value["nama"])))}) belum dibayar. " +
+            "Pasien umum bayar lab dulu di kasir sebelum hasil diisi.");
+    }
+
+    /// <summary>Lab rawat jalan yang belum dibayar (pasien umum) beserta harganya dari master.</summary>
+    public async Task<(List<PemeriksaanLab> Lab, string Penjamin)> LabBelumDibayarAsync(int facilityId, int kunjunganId)
+    {
+        var k = await db.Kunjungan.AsNoTracking().FirstOrDefaultAsync(x => x.Id == kunjunganId && x.FacilityId == facilityId)
+            ?? throw new AturanException(404, "Kunjungan tidak ditemukan.");
+        var (_, lab, _) = BacaPesanan(await BacaDetailAsync(kunjunganId));   // sudah tanpa lab yang lunas
+        var master = await db.PemeriksaanLab.AsNoTracking().Where(l => l.FacilityId == facilityId && lab.Contains(l.Id)).ToListAsync();
+        return (master.OrderBy(l => lab.IndexOf(l.Id)).ToList(), k.Penjamin);
+    }
+
+    /// <summary>
+    /// Bayar lab DULU di kasir (rawat jalan, pasien umum), sebelum lab memeriksa. Split payment & shift kasir sama dengan tagihan biasa.
+    /// Lab yang lunas dicatat di detail (kunci server "labLunas") dan tidak ditagih lagi di tagihan akhir.
+    /// </summary>
+    public async Task<(PembayaranLab Bayar, HasilSplit Split)> BayarLabAsync(int facilityId, int kunjunganId, string? metode, List<BarisBayarInput>? baris, string userId)
+    {
+        var k = await db.Kunjungan.Include(x => x.Poli).AsNoTracking().FirstOrDefaultAsync(x => x.Id == kunjunganId && x.FacilityId == facilityId)
+            ?? throw new AturanException(404, "Kunjungan tidak ditemukan.");
+        if (k.Status is not (StatusKunjungan.SupportingService or StatusKunjungan.InConsultation))
+            throw new AturanException(409, k.Status == StatusKunjungan.Billing
+                ? "Kunjungan sudah di kasir untuk tagihan akhir; biaya lab ikut tagihan itu."
+                : "Bayar lab dulu hanya untuk pasien yang sedang dirujuk ke laboratorium.");
+        if (KategoriPenjamin.Menanggung(k.Penjamin)) throw new AturanException(409, $"Lab pasien {k.Penjamin} ditanggung penjamin, tidak perlu dibayar dulu.");
+        var (lab, _) = await LabBelumDibayarAsync(facilityId, kunjunganId);
+        if (lab.Count == 0) throw new AturanException(409, "Tidak ada biaya lab yang belum dibayar.");
+        var total = lab.Sum(l => l.Harga);
+        var split = PembayaranSplit.Dari(total, baris, metode);
+        var shift = await ShiftKasirService.TerbukaAsync(db, facilityId, userId);
+        if (total > 0 && shift is null) throw new AturanException(409, "Buka shift kasir dulu (modal awal) sebelum menerima pembayaran.");
+        var ke = await db.PembayaranLab.CountAsync(p => p.FacilityId == facilityId && p.KunjunganId == kunjunganId) + 1;
+        var bayar = new PembayaranLab
+        {
+            FacilityId = facilityId, KunjunganId = kunjunganId, Nomor = $"LAB-{k.NomorAntrean}-{ke}", Penjamin = k.Penjamin,
+            LabIds = string.Join(",", lab.Select(l => l.Id)), Rincian = string.Join("\n", lab.Select(l => $"{l.Nama} · {l.Harga:0}")),
+            Total = total, MetodeBayar = total == 0 ? "-" : split.Label, ShiftId = total > 0 ? shift?.Id : null, OlehUserId = userId,
+        };
+        await using var tx = await db.Database.BeginTransactionAsync();
+        db.PembayaranLab.Add(bayar);
+        await db.SaveChangesAsync();
+        await PembayaranSplit.SimpanAsync(db, facilityId, "LAB", bayar.Id, bayar.Nomor, split, bayar.ShiftId, userId);
+        Outlet.Kiriman.Catat(db, Outlet.Kiriman.PembayaranLab, $"Pembayaran lab {k.NomorAntrean} ({bayar.MetodeBayar})", total,
+            new(k.Penjamin, k.Poli?.Nama, null, Tanggal: k.Tanggal));
+        await db.SaveChangesAsync();
+        var detail = await BacaDetailAsync(kunjunganId);
+        var lunas = LabLunas(detail);
+        lunas.UnionWith(lab.Select(l => l.Id));
+        await SimpanDetailAsync(kunjunganId, new JsonObject { ["labLunas"] = new JsonArray(lunas.Select(i => (JsonNode)i).ToArray()) }, userId, true);
+        await tx.CommitAsync();
+        return (bayar, split);
+    }
+
+    /// <summary>
+    /// Periksa ulang (retest) satu hasil lab rawat jalan, tanpa biaya: hasil lama disimpan di riwayat, hasil dikosongkan,
+    /// dan pasien kembali ke antrean laboratorium. Hanya sebelum kunjungan masuk kasir.
+    /// </summary>
+    public async Task<(string Nama, string HasilLama)> PeriksaUlangAsync(int facilityId, int kunjunganId, int labId, string alasan, string userId, string namaUser)
+    {
+        var k = await db.Kunjungan.AsNoTracking().FirstOrDefaultAsync(x => x.Id == kunjunganId && x.FacilityId == facilityId)
+            ?? throw new AturanException(404, "Kunjungan tidak ditemukan.");
+        if (k.Status is not (StatusKunjungan.InConsultation or StatusKunjungan.SupportingService))
+            throw new AturanException(409, "Periksa ulang hanya bisa sebelum pasien masuk kasir.");
+        if (string.IsNullOrWhiteSpace(alasan) || alasan.Trim().Length < 3) throw new AturanException(400, "Tulis alasan periksa ulang (mis. sampel hemolisis).");
+        var detail = await BacaDetailAsync(kunjunganId);
+        var orders = detail["labOrders"] as JsonArray ?? [];
+        var order = orders.FirstOrDefault(x => IdLab(x) == labId) as JsonObject ?? throw new AturanException(404, "Pemeriksaan tidak ada di order kunjungan ini.");
+        if (!Benar(order["valid"])) throw new AturanException(409, "Hasil pemeriksaan ini belum divalidasi; isi saja hasilnya.");
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var hasilLama = Teks(order["hasil"]);
+        db.RiwayatHasilLab.Add(new RiwayatHasilLab
+        {
+            FacilityId = facilityId, KunjunganId = kunjunganId, PemeriksaanLabId = labId, NamaPemeriksaan = Teks(order["nama"]),
+            HasilLama = Teks(order["hasil"]), Alasan = alasan.Trim()[..Math.Min(300, alasan.Trim().Length)], OlehNama = namaUser, OlehUserId = userId,
+        });
+        order["valid"] = false;
+        order["hasil"] = "";
+        order["periksaUlang"] = (order["periksaUlang"] is JsonValue v && v.TryGetValue<int>(out var n) ? n : 0) + 1;
+        await SimpanDetailAsync(kunjunganId, new JsonObject { ["labOrders"] = orders.DeepClone() }, userId, true);
+        // Kembali ke antrean lab (dari dokter); bila pasien masih di lab, status tetap.
+        if (k.Status == StatusKunjungan.InConsultation)
+            await kunjungan.PindahStatusAsync(facilityId, kunjunganId, StatusKunjungan.SupportingService, [SimFaskes.Api.Auth.Roles.Dokter], userId);
+        await tx.CommitAsync();
+        return (Teks(order["nama"]), hasilLama);
+    }
+
     /// <summary>
     /// Baca resep (obatId, jumlah), order lab (id), dan tindakan (id, jumlah) dari detail.
     /// Racikan (obatId negatif) dipecah menjadi obat penyusunnya, karena stok dan harga dihitung per obat.
@@ -62,15 +179,16 @@ public class PelayananService(AppDbContext db, KunjunganService kunjungan, Tinda
         }
         // Obat yang sama di resep biasa dan racikan dijumlahkan.
         resep = resep.Where(r => r.ObatId > 0 && r.Jumlah > 0).GroupBy(r => r.ObatId).Select(g => (g.Key, g.Sum(x => x.Jumlah))).ToList();
+        var lunas = LabLunas(detail);
         var lab = (detail["labOrders"] as JsonArray ?? [])
-            .Select(l => Angka(l?["id"])).Where(id => id > 0).ToList();
+            .Select(l => Angka(l?["id"])).Where(id => id > 0 && !lunas.Contains(id)).ToList();
         var tindakan = (detail["tindakan"] as JsonArray ?? [])
             .Select(t => (Id: Angka(t?["id"]), Jumlah: Math.Max(1, Angka(t?["jumlah"])))).Where(t => t.Id > 0).ToList();
         return (resep, lab, tindakan);
     }
 
     /// <summary>Catat pembayaran di kasir. Bila tidak ada resep, kunjungan langsung selesai.</summary>
-    public async Task<Pembayaran> BayarAsync(int facilityId, int kunjunganId, string? metode, string userId, IEnumerable<string> roles)
+    public async Task<Pembayaran> BayarAsync(int facilityId, int kunjunganId, string? metode, string userId, IEnumerable<string> roles, List<BarisBayarInput>? baris = null)
     {
         var k = await db.Kunjungan.Include(x => x.Poli).Include(x => x.Dokter).AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == kunjunganId && x.FacilityId == facilityId)
@@ -112,26 +230,30 @@ public class PelayananService(AppDbContext db, KunjunganService kunjungan, Tinda
             item.Add(new PembayaranItem { Jenis = JenisTagihan.Tindakan, Nama = t.NamaTindakan, Harga = t.Tarif, Jumlah = t.Jumlah });
             item.AddRange(t.Bhp.Select(b => new PembayaranItem { Jenis = JenisTagihan.Tindakan, Nama = $"BHP {b.Nama}", Harga = b.Harga, Jumlah = b.Jumlah }));
         }
+        // Item non-medis yang ditambahkan kasir (biaya administrasi, materai): selalu dibayar pasien.
+        item.AddRange((await db.ItemTambahanTagihan.AsNoTracking().Where(t => t.FacilityId == facilityId && t.Konteks == "RJ" && t.RefId == kunjunganId).ToListAsync())
+            .Select(t => new PembayaranItem { Jenis = JenisTagihan.Administrasi, Nama = t.Nama, Harga = t.Harga, Jumlah = t.Jumlah }));
         decimal Jumlah(string jenis) => item.Where(i => i.Jenis == jenis).Sum(i => i.Harga * i.Jumlah);
 
         var bayar = new Pembayaran
         {
             KunjunganId = kunjunganId, FacilityId = facilityId, Tanggal = k.Tanggal, Penjamin = k.Penjamin,
             Konsultasi = Jumlah(JenisTagihan.Konsultasi), Lab = Jumlah(JenisTagihan.Lab), Obat = Jumlah(JenisTagihan.Obat),
-            Tindakan = Jumlah(JenisTagihan.Tindakan), Item = item, OlehUserId = userId,
+            Tindakan = Jumlah(JenisTagihan.Tindakan), Administrasi = Jumlah(JenisTagihan.Administrasi), Item = item, OlehUserId = userId,
         };
         // Promo obat dari pusat: otomatis untuk pasien umum/asuransi (bukan BPJS), dihitung dari master obat di server.
         var promo = bpjs ? new HasilPromo(0, null, null) : PromoService.Hitung(await PromoService.BerlakuAsync(db, facilityId, DateOnly.FromDateTime(DateTime.Now)),
             resep.Select(r => new BarisPromo(obat[r.ObatId].KodePusat, obat[r.ObatId].KategoriPusat, obat[r.ObatId].Harga, r.Jumlah)).ToList());
         bayar.Diskon = promo.Diskon;
         bayar.Promo = promo.Keterangan;
-        bayar.TotalLayanan = bayar.Konsultasi + bayar.Tindakan + bayar.Lab + bayar.Obat - bayar.Diskon;
+        bayar.TotalLayanan = bayar.Konsultasi + bayar.Tindakan + bayar.Lab + bayar.Obat + bayar.Administrasi - bayar.Diskon;
         // Multi-penjamin: BPJS / asuransi swasta menanggung tagihan (pasien Rp0) kecuali item yang dipindah kasir ke tagihan pribadi.
         var rincian = await TagihanLayanan.RawatJalanAsync(db, k, await BarisRawatJalanAsync(facilityId, kunjunganId));
         bayar.DibayarPasien = KategoriPenjamin.Menanggung(k.Penjamin) ? rincian.TotalPasien : bayar.TotalLayanan;
         bayar.DitanggungPenjamin = bayar.TotalLayanan - bayar.DibayarPasien;
-        var metodeBayar = bayar.DibayarPasien == 0 ? k.Penjamin
-            : metode?.Trim() is { Length: > 0 and <= 50 } m ? m : throw new AturanException(400, "Pilih metode pembayaran.");
+        // Split payment: satu tagihan bisa dibayar beberapa metode; tervalidasi di server (lunas tepat, kembalian hanya dari tunai).
+        var split = PembayaranSplit.Dari(bayar.DibayarPasien, baris, metode);
+        var metodeBayar = bayar.DibayarPasien == 0 ? k.Penjamin : split.Label;
         // Uang pasien hanya boleh diterima di dalam shift kasir yang terbuka (tagihan Rp0 untuk pasien tidak memakai laci kas).
         var shift = await ShiftKasirService.TerbukaAsync(db, facilityId, userId);
         if (bayar.DibayarPasien > 0 && shift is null) throw new AturanException(409, "Buka shift kasir dulu (modal awal) sebelum menerima pembayaran.");
@@ -142,6 +264,8 @@ public class PelayananService(AppDbContext db, KunjunganService kunjungan, Tinda
         db.Pembayaran.Add(bayar);
         // Kunjungan selesai dibayar: undangan penilaian kepuasan (link + QR di slip, atau diisi di tablet kasir).
         await PenilaianService.UndangAsync(db, facilityId, "RJ", kunjunganId, k.PasienId, $"{k.Poli!.Nama}{(k.Dokter is null ? "" : " · " + k.Dokter.Nama)}");
+        await PembayaranSplit.SimpanAsync(db, facilityId, "RJ", kunjunganId, k.NomorAntrean, split, bayar.ShiftId, userId);
+        bayar.Kembalian = split.Kembalian;
         // Tindakan pilihan dokter dicatat sebagai tindakan pasien (jasa medis dokter pemeriksa) saat dibayar.
         await tindakanLayanan.CatatDariRawatJalanAsync(facilityId, k, tindakan.Select(t => (tindakanMaster[t.Id], t.Jumlah)), userId, "Kasir");
         if (promo.Promo is { } dipakai)

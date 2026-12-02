@@ -1,5 +1,6 @@
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { Router } from '@angular/router';
 import { Api, ApiError } from '../../core/api';
 import { Auth } from '../../core/auth';
 import { rupiah } from '../../core/format';
@@ -68,7 +69,9 @@ const hariIni = () => { const d = new Date(); return `${d.getFullYear()}-${Strin
                 <td>{{ t.penjamin }}</td>
                 <td>{{ t.metode }}</td>
                 <td class="text-right tabular-nums">{{ rp(t.dibayar) }}</td>
-                <td class="text-right">
+                <td class="text-right whitespace-nowrap">
+                  <!-- Cetak ulang struk (rincian split payment + QR penilaian) -->
+                  <button type="button" class="btn btn-xs btn-ghost mr-1" (click)="cetakUlang(t)">Cetak ulang</button>
                   @if (t.adaPengajuan && !kepala()) { <span class="badge badge-sm badge-warning">Menunggu kepala klinik</span> }
                   @else {
                     @if (t.adaPengajuan) { <span class="badge badge-sm badge-warning mr-1">Diminta kasir</span> }
@@ -133,6 +136,8 @@ const hariIni = () => { const d = new Date(); return `${d.getFullYear()}-${Strin
 })
 export class KoreksiKasir {
   private readonly api = inject(Api);
+  private readonly router = inject(Router);
+  protected cetakUlang(t: TransaksiKasir) { this.router.navigate(['/staff/cetak/struk-klinik', t.konteks, t.refId]); }
   private readonly klinik = inject(Klinik);
   private readonly auth = inject(Auth);
   /** Kepala klinik mengedit langsung (edit = approval); kasir hanya bisa meminta koreksi. */

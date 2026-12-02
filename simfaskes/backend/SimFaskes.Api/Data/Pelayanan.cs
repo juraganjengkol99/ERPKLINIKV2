@@ -91,6 +91,8 @@ public class Pembayaran
     public decimal Lab { get; set; }
     public decimal Obat { get; set; }
     public decimal Tindakan { get; set; }
+    /// <summary>Item non-medis yang ditambahkan kasir (biaya administrasi, materai).</summary>
+    public decimal Administrasi { get; set; }
     /// <summary>Potongan promo pusat untuk obat (pasien umum saja).</summary>
     public decimal Diskon { get; set; }
     public string? Promo { get; set; }
@@ -100,6 +102,8 @@ public class Pembayaran
     public decimal DibayarPasien { get; set; }
     /// <summary>Bagian yang ditagihkan ke penjamin (BPJS / asuransi swasta).</summary>
     public decimal DitanggungPenjamin { get; set; }
+    /// <summary>Kembalian (hanya dari bagian tunai) — tidak disimpan, untuk jawaban kasir/struk.</summary>
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped] public decimal Kembalian { get; set; }
     public DateTime DibayarPada { get; set; } = DateTime.Now;
     public string? OlehUserId { get; set; }
     /// <summary>Shift kasir tempat uang ini diterima.</summary>
@@ -125,4 +129,62 @@ public static class JenisTagihan
     public const string Lab = "LAB";
     public const string Obat = "OBAT";
     public const string Tindakan = "TINDAKAN";
+    /// <summary>Item non-medis dari kasir (biaya administrasi, materai), selalu dibayar pasien.</summary>
+    public const string Administrasi = "ADMIN";
+}
+
+/// <summary>
+/// Pembayaran lab rawat jalan yang dibayar DULU sebelum diperiksa (pasien Umum). Lab baru bisa mengisi hasil setelah lunas;
+/// biaya lab ini tidak ditagih lagi di tagihan akhir kunjungan. Rincian per metode ada di baris_pembayaran (Konteks "LAB").
+/// </summary>
+public class PembayaranLab
+{
+    public int Id { get; set; }
+    public int FacilityId { get; set; }
+    public int KunjunganId { get; set; }
+    /// <summary>Nomor struk, mis. LAB-A-012-1.</summary>
+    public string Nomor { get; set; } = "";
+    /// <summary>Id pemeriksaan lab (master) yang dibayar, dipisah koma.</summary>
+    public string LabIds { get; set; } = "";
+    /// <summary>Rincian (nama · harga) saat dibayar, dipisah baris.</summary>
+    public string Rincian { get; set; } = "";
+    public string Penjamin { get; set; } = "";
+    public decimal Total { get; set; }
+    public string MetodeBayar { get; set; } = "";
+    public int? ShiftId { get; set; }
+    public DateTime DibayarPada { get; set; } = DateTime.Now;
+    public string? OlehUserId { get; set; }
+}
+
+/// <summary>Riwayat hasil lab rawat jalan yang diperiksa ulang (retest, tanpa biaya): hasil lama tetap tersimpan.</summary>
+public class RiwayatHasilLab
+{
+    public int Id { get; set; }
+    public int FacilityId { get; set; }
+    public int KunjunganId { get; set; }
+    public int PemeriksaanLabId { get; set; }
+    public string NamaPemeriksaan { get; set; } = "";
+    public string HasilLama { get; set; } = "";
+    public string Alasan { get; set; } = "";
+    public string OlehNama { get; set; } = "";
+    public string? OlehUserId { get; set; }
+    public DateTime Waktu { get; set; } = DateTime.Now;
+}
+
+/// <summary>
+/// Item non-medis yang ditambahkan kasir ke tagihan (mis. biaya administrasi, materai) dari Master Tarif pusat kategori "Administrasi".
+/// Selalu dibayar pasien (tidak ditanggung penjamin). Konteks: RJ, IGD, RI. Hanya bisa diubah selama tagihan belum lunas.
+/// </summary>
+public class ItemTambahanTagihan
+{
+    public int Id { get; set; }
+    public int FacilityId { get; set; }
+    public string Konteks { get; set; } = "";
+    public int RefId { get; set; }
+    public string KodeTarif { get; set; } = "";
+    public string Nama { get; set; } = "";
+    public decimal Harga { get; set; }
+    public int Jumlah { get; set; } = 1;
+    public string? OlehUserId { get; set; }
+    public DateTime Waktu { get; set; } = DateTime.Now;
 }

@@ -418,7 +418,18 @@ public class SinkronMasterService(IServiceScopeFactory scopes, IHttpClientFactor
             foreach (var o in daftar)
             {
                 var x = lokal.FirstOrDefault(l => l.KodePusat == o.Code);
-                if (x is null) { x = new ObatKlinik { FacilityId = facilityId, KodePusat = o.Code, Stok = 0 }; db.ObatKlinik.Add(x); berubah++; }
+                // Umumnya master baru masuk dengan stok nol dan kemudian diisi lewat transfer pusat.
+                // `StokAwalOutlet` hanya dipakai master demo untuk alternatif obat yang memang sudah tersedia di cabang.
+                var stokAwal = Math.Max(0, o.StokAwalOutlet);
+                if (x is null) { x = new ObatKlinik { FacilityId = facilityId, KodePusat = o.Code, Stok = stokAwal }; db.ObatKlinik.Add(x); berubah++; }
+                // Pemulihan satu kali untuk alternatif demo yang telah tersinkron sebelum stok awal ditetapkan.
+                // Batch penanda mencegah stok terisi ulang sesudah obat benar-benar terjual.
+                else if (stokAwal > 0 && x.Stok == 0 && !await db.StokBatch.AnyAsync(b => b.FacilityId == facilityId && b.ObatKlinikId == x.Id, stop))
+                {
+                    x.Stok = stokAwal;
+                    await StokBatchService.TambahAsync(db, facilityId, x.Id, null, "DEMO-SETARA-AWAL", null, stokAwal, "STOK AWAL DEMO");
+                    berubah++;
+                }
                 var (nama, satuan, harga) = (o.Name!.Trim(), Potong(o.Unit ?? "pcs", 30), o.Harga);
                 if (x.Nama != nama || x.Satuan != satuan || x.Harga != harga || !x.Aktif) { x.Nama = nama; x.Satuan = satuan; x.Harga = harga; x.Aktif = true; berubah++; }
                 x.KategoriPusat = o.Category is { Length: > 0 } kat ? Potong(kat, 100) : null;
@@ -581,7 +592,8 @@ public class SinkronMasterService(IServiceScopeFactory scopes, IHttpClientFactor
         [property: JsonPropertyName("price")] JsonElement Price,
         [property: JsonPropertyName("dosageForm")] string? DosageForm = null,
         [property: JsonPropertyName("activeIngredient")] string? ActiveIngredient = null,
-        [property: JsonPropertyName("strength")] string? Strength = null)
+        [property: JsonPropertyName("strength")] string? Strength = null,
+        [property: JsonPropertyName("stokAwalOutlet")] int StokAwalOutlet = 0)
     {
         /// <summary>Harga pusat bisa angka (1500) atau teks ("Rp 1.500").</summary>
         [JsonIgnore] public decimal Harga => Price.ValueKind switch

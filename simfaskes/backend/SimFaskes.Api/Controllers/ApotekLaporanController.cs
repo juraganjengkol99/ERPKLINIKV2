@@ -62,7 +62,13 @@ public class ApotekLaporanController(AppDbContext db) : ControllerBase
         var perObat = baris.GroupBy(b => b.NamaObat).Select(g => new PenjualanObat(g.Key, g.Sum(x => x.Jumlah), diretur.GetValueOrDefault(g.Key), g.Sum(x => x.Nilai)))
             .OrderByDescending(o => o.Nilai).ToList();
 
-        var metode = jual.Select(p => (Metode: p.MetodeBayar, p.Total)).Concat(online.Select(p => (Metode: $"Online · {p.MetodeBayar}", p.Total))).ToList();
+        // Penjualan split (mis. TUNAI+QRIS) dipecah per baris pembayaran supaya tiap metode tercatat sesuai nominalnya.
+        var idSplit = jual.Where(p => p.MetodeBayar.Contains('+')).Select(p => p.Id).ToList();
+        var barisSplit = await db.BarisPembayaran.AsNoTracking().Where(b => b.FacilityId == FacilityId && b.Konteks == "APT" && idSplit.Contains(b.RefId) && !b.Batal)
+            .Select(b => new { b.Metode, b.Nominal }).ToListAsync();
+        var metode = jual.Where(p => !p.MetodeBayar.Contains('+')).Select(p => (Metode: p.MetodeBayar, p.Total))
+            .Concat(barisSplit.Select(b => (Metode: b.Metode, Total: b.Nominal)))
+            .Concat(online.Select(p => (Metode: $"Online · {p.MetodeBayar}", p.Total))).ToList();
         var perMetode = metode.GroupBy(m => m.Metode).Select(g =>
         {
             var rt = retur.Where(r => r.MetodeBayar == g.Key).Sum(r => r.TotalRefund);

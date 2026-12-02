@@ -7,12 +7,14 @@ import { rupiah } from '../../core/format';
 import { Klinik } from '../../core/klinik';
 import { KATEGORI, ObatApotek } from '../../data/apotek';
 import { PageHeader } from '../../shared/ui';
+import { HasilSplitBayar, SplitBayar } from '../../shared/split-bayar';
 
 export interface ItemStruk { namaObat: string; kategori: string; harga: number; jumlah: number; subtotal: number; id?: number; racikan?: string | null; diretur?: number }
 export interface RacikanStruk { nama: string; bentuk: string; jumlahBungkus: number; aturanPakai: string | null; biayaRacik: number }
 export interface Struk {
   id: number; nomor: string; waktu: string; namaApotek: string; alamatApotek: string | null; total: number; metodeBayar: string;
-  dibayar: number; kembalian: number; namaPembeli: string | null; noResep: string | null; dokterPenulis: string | null; namaPasien: string | null;
+  dibayar: number; kembalian: number; namaPembeli: string | null;
+  pembayaran?: { metode: string; label: string; nominal: number; diterima: number; kembalian: number; noReferensi: string | null }[] | null; noResep: string | null; dokterPenulis: string | null; namaPasien: string | null;
   kasir: string; item: ItemStruk[]; subtotal: number; diskon: number; promo: string | null; biayaRacik?: number; racikan?: RacikanStruk[];
 }
 interface Shift {
@@ -32,7 +34,7 @@ const METODE = [{ id: 'TUNAI', label: 'Tunai' }, { id: 'QRIS', label: 'QRIS' }, 
 // Kasir apotek: penjualan langsung di toko (obat bebas dan dengan resep) + struk + rekap harian (tutup kasir).
 @Component({
   selector: 'app-kasir-apotek',
-  imports: [FormsModule, LucideAngularModule, RouterLink, PageHeader],
+  imports: [FormsModule, LucideAngularModule, RouterLink, PageHeader, SplitBayar],
   template: `
     <app-page-header judul="Kasir Apotek" sub="Penjualan langsung di toko. Obat keras, narkotika, dan psikotropika wajib dengan resep.">
       <div role="tablist" class="tabs tabs-box tabs-sm">
@@ -230,21 +232,10 @@ const METODE = [{ id: 'TUNAI', label: 'Tunai' }, { id: 'QRIS', label: 'QRIS' }, 
           }
 
           <input class="input input-sm w-full" name="pembeli" maxlength="150" placeholder="Nama pembeli (opsional)" [(ngModel)]="namaPembeli" />
-          <div class="join w-full">
-            @for (m of metode; track m.id) {
-              <button type="button" class="btn btn-sm join-item flex-1" [class.btn-primary]="metodeBayar === m.id" (click)="metodeBayar = m.id">{{ m.label }}</button>
-            }
-          </div>
-          @if (metodeBayar === 'TUNAI') {
-            <label class="block"><span class="text-xs font-semibold">Uang diterima</span>
-              <input type="number" min="0" class="input input-sm w-full" name="dibayar" [(ngModel)]="dibayar" /></label>
-            <div class="flex flex-wrap gap-1">
-              @for (u of uangCepat(); track u) { <button type="button" class="btn btn-xs" (click)="dibayar = u">{{ rp(u) }}</button> }
-            </div>
-            <p class="flex justify-between text-sm"><span>Kembalian</span><b class="tabular-nums" [class.text-error]="kembalian() < 0">{{ kembalian() < 0 ? 'kurang ' + rp(-kembalian()) : rp(kembalian()) }}</b></p>
-          }
+          <!-- Split payment: beberapa metode untuk satu penjualan; sisa & kembalian realtime (divalidasi lagi di server) -->
+          @if (total() > 0) { <app-split-bayar [total]="total()" (berubah)="split.set($event)" /> }
           @if (galat()) { <p role="alert" class="text-error text-sm">{{ galat() }}</p> }
-          <button type="button" class="btn btn-primary btn-block" [disabled]="(!keranjang().length && !racikan().length) || proses()" (click)="bayar()">
+          <button type="button" class="btn btn-primary btn-block" [disabled]="(!keranjang().length && !racikan().length) || proses() || !split()?.valid" (click)="bayar()">
             {{ proses() ? 'Menyimpan...' : 'Bayar & buat struk' }}</button>
 
           @if (struk(); as s) {
@@ -277,6 +268,7 @@ export class KasirApotek {
   protected resep = { noResep: '', dokter: '', namaPasien: '', alamatPasien: '' };
   protected namaPembeli = '';
   protected metodeBayar = 'TUNAI';
+  protected readonly split = signal<HasilSplitBayar | null>(null);
   protected dibayar: number | null = null;
   /** Tanggal riwayat transaksi (default hari ini, waktu lokal). */
   protected tanggalRekap = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -429,14 +421,14 @@ export class KasirApotek {
   protected hapus(k: Keranjang) { this.keranjang.update((list) => list.filter((x) => x.obat.id !== k.obat.id)); }
 
   protected async bayar() {
-    if (this.metodeBayar === 'TUNAI' && this.kembalian() < 0) return this.galat.set('Uang yang diterima kurang.');
+    if (!this.split()?.valid) return this.galat.set('Pembayaran belum lunas atau ada isian yang belum benar.');
     this.segarkanRacikan(); // pastikan isian racikan terbaru (bentuk, aturan pakai) ikut terkirim
     this.proses.set(true);
     this.galat.set('');
     try {
       const s = await this.api.post<Struk>('/apotek/kasir/jual', {
         item: this.keranjang().map((k) => ({ obatId: k.obat.id, jumlah: k.jumlah })), racikan: this.payloadRacikan(),
-        metodeBayar: this.metodeBayar, dibayar: this.metodeBayar === 'TUNAI' ? Number(this.dibayar) : null,
+        pembayaran: this.split()!.baris,
         namaPembeli: this.namaPembeli || null, resep: this.perluResep() ? this.resep : null,
       });
       this.struk.set(s);

@@ -17,8 +17,10 @@ public record RacikanJual([Required(ErrorMessage = "Isi nama racikan."), StringL
     [RegularExpression("^(Puyer|Kapsul)$", ErrorMessage = "Bentuk racikan Puyer atau Kapsul.")] string Bentuk,
     [Range(1, 200, ErrorMessage = "Jumlah bungkus/kapsul 1 sampai 200.")] int JumlahBungkus, [StringLength(150)] string? AturanPakai,
     [Required] List<ItemJual> Bahan);
-public record JualRequest(List<ItemJual>? Item, [Required, RegularExpression("^(TUNAI|QRIS|DEBIT)$")] string MetodeBayar,
-    decimal? Dibayar, [StringLength(150)] string? NamaPembeli, DataResepJual? Resep, List<RacikanJual>? Racikan = null);
+public record JualRequest(List<ItemJual>? Item, [RegularExpression("^(TUNAI|QRIS|DEBIT)$")] string? MetodeBayar,
+    decimal? Dibayar, [StringLength(150)] string? NamaPembeli, DataResepJual? Resep, List<RacikanJual>? Racikan = null, List<BarisBayarInput>? Pembayaran = null);
+/// <summary>Satu baris pembayaran di struk (split payment).</summary>
+public record BarisStruk(string Metode, string Label, decimal Nominal, decimal Diterima, decimal Kembalian, string? NoReferensi);
 public record ItemStruk(string NamaObat, string Kategori, decimal Harga, int Jumlah, decimal Subtotal, int Id = 0, string? Racikan = null, int Diretur = 0);
 public record RacikanStruk(string Nama, string Bentuk, int JumlahBungkus, string? AturanPakai, decimal BiayaRacik);
 public record ShiftDto(int Id, string UserNama, DateTime DibukaPada, decimal ModalAwal, DateTime? DitutupPada, decimal? UangFisik, decimal TotalTunai,
@@ -34,7 +36,7 @@ public record ReturJualDto(int Id, string Nomor, string NomorPenjualan, DateTime
 public record ReturJualItemDto(string NamaObat, int Jumlah, string Kondisi, decimal Refund, string? NoBatch);
 public record StrukDto(int Id, string Nomor, DateTime Waktu, string NamaApotek, string? AlamatApotek, decimal Total, string MetodeBayar,
     decimal Dibayar, decimal Kembalian, string? NamaPembeli, string? NoResep, string? DokterPenulis, string? NamaPasien, string Kasir, List<ItemStruk> Item,
-    decimal Subtotal = 0, decimal Diskon = 0, string? Promo = null, decimal BiayaRacik = 0, List<RacikanStruk>? Racikan = null);
+    decimal Subtotal = 0, decimal Diskon = 0, string? Promo = null, decimal BiayaRacik = 0, List<RacikanStruk>? Racikan = null, List<BarisStruk>? Pembayaran = null);
 public record HitungJualRequest(List<ItemJual>? Item, List<RacikanJual>? Racikan = null);
 public record HasilHitung(decimal Subtotal, decimal Diskon, string? Promo, decimal Total, decimal BiayaRacik = 0, decimal TarifRacik = 0);
 public record RingkasanHarian(int JumlahTransaksi, decimal Total, Dictionary<string, decimal> PerMetode, List<StrukDto> Transaksi);
@@ -66,11 +68,13 @@ public class ApotekKasirController(AppDbContext db) : ControllerBase
     private async Task<StrukDto> StrukAsync(PenjualanApotek p)
     {
         var f = await db.Facility.AsNoTracking().FirstOrDefaultAsync(x => x.Id == p.FacilityId);
+        var baris = await db.BarisPembayaran.AsNoTracking().Where(b => b.FacilityId == p.FacilityId && b.Konteks == "APT" && b.RefId == p.Id && !b.Batal).OrderBy(b => b.Id).ToListAsync();
         return new StrukDto(p.Id, p.Nomor, p.Waktu, f?.Nama ?? "Apotek", f?.Alamat, p.Total, p.MetodeBayar, p.Dibayar, p.Kembalian, p.NamaPembeli,
             p.NoResep, p.DokterPenulis, p.NamaPasien, p.OlehNama,
             p.Item.Select(i => new ItemStruk(i.NamaObat, i.Kategori, i.Harga, i.Jumlah, i.Harga * i.Jumlah, i.Id, i.Racikan, i.Diretur)).ToList(),
             p.Subtotal > 0 ? p.Subtotal : p.Total, p.Diskon, p.Promo, p.BiayaRacik,
-            p.Racikan.Select(r => new RacikanStruk(r.Nama, r.Bentuk, r.JumlahBungkus, r.AturanPakai, r.BiayaRacik)).ToList());
+            p.Racikan.Select(r => new RacikanStruk(r.Nama, r.Bentuk, r.JumlahBungkus, r.AturanPakai, r.BiayaRacik)).ToList(),
+            baris.Select(b => new BarisStruk(b.Metode, PembayaranSplit.Label(b.Metode), b.Nominal, b.Diterima, b.Kembalian, b.NoReferensi)).ToList());
     }
 
     private Task<ShiftKasir?> ShiftSayaAsync() => ShiftKasirService.TerbukaAsync(db, FacilityId, User.GetUserId());
@@ -141,13 +145,14 @@ public class ApotekKasirController(AppDbContext db) : ControllerBase
 
         var subtotal = k.SubtotalObat + k.BiayaRacik;
         var total = subtotal - k.Promo.Diskon;
-        decimal dibayar = total, kembalian = 0;
-        if (input.MetodeBayar == "TUNAI")
-        {
-            dibayar = input.Dibayar ?? 0;
-            if (dibayar < total) return BadRequest($"Uang yang diterima kurang dari total Rp{total:N0}.");
-            kembalian = dibayar - total;
-        }
+        // Split payment: beberapa metode untuk satu penjualan (tervalidasi server); tanpa baris = alur lama satu metode.
+        HasilSplit split;
+        try { split = PembayaranSplit.Dari(total, input.Pembayaran, input.MetodeBayar, input.MetodeBayar == "TUNAI" ? input.Dibayar ?? 0 : null); }
+        catch (AturanException e) { return BadRequest(e.Message); }
+        decimal dibayar = split.UangDiterima, kembalian = split.Kembalian;
+        // Metode di transaksi: kode tunggal (TUNAI/QRIS/DEBIT/...) atau gabungan "TUNAI+QRIS" untuk split; rinciannya di baris pembayaran.
+        var metodeJual = string.Join("+", split.Baris.Select(b => b.Metode).Distinct());
+        if (metodeJual.Length == 0) metodeJual = input.MetodeBayar ?? PembayaranSplit.Tunai;
 
         await using var tx = await db.Database.BeginTransactionAsync();
         // Nomor transaksi harian: TRX-yyMMdd-0001
@@ -156,7 +161,7 @@ public class ApotekKasirController(AppDbContext db) : ControllerBase
         var jual = new PenjualanApotek
         {
             FacilityId = FacilityId, Nomor = $"{awalan}{urut:D4}", Subtotal = subtotal, Diskon = k.Promo.Diskon, Promo = k.Promo.Keterangan, Total = total,
-            BiayaRacik = k.BiayaRacik, ShiftId = shift.Id, MetodeBayar = input.MetodeBayar, Dibayar = dibayar, Kembalian = kembalian,
+            BiayaRacik = k.BiayaRacik, ShiftId = shift.Id, MetodeBayar = metodeJual, Dibayar = dibayar, Kembalian = kembalian,
             NamaPembeli = input.NamaPembeli?.Trim(), NoResep = perluResep ? r!.NoResep!.Trim() : null, DokterPenulis = perluResep ? r!.Dokter!.Trim() : null,
             NamaPasien = perluResep ? r!.NamaPasien!.Trim() : null, AlamatPasien = adaTerkendali ? r!.AlamatPasien!.Trim() : null,
             OlehUserId = User.GetUserId(), OlehNama = NamaSaya,
@@ -207,6 +212,8 @@ public class ApotekKasirController(AppDbContext db) : ControllerBase
         // Cloud ERP: "Penjualan" dihitung sebagai transaksi outlet dan dijurnal sebagai pendapatan apotek.
         Outlet.Kiriman.Catat(db, Outlet.Kiriman.Penjualan, $"Penjualan kasir {jual.Nomor} ({jual.MetodeBayar}{(perluResep ? ", resep" : "")}{(k.Racikan.Count > 0 ? ", racikan" : "")})", total,
             new(null, "Kasir apotek", jual.DokterPenulis, "Kasir", DateOnly.FromDateTime(jual.Waktu)));
+        await db.SaveChangesAsync();
+        await PembayaranSplit.SimpanAsync(db, FacilityId, "APT", jual.Id, jual.Nomor, split, shift.Id, jual.OlehUserId);
         await db.SaveChangesAsync();
         await tx.CommitAsync();
         return StatusCode(201, await StrukAsync(jual));
@@ -267,7 +274,9 @@ public class ApotekKasirController(AppDbContext db) : ControllerBase
         var urut = await db.ReturPenjualan.CountAsync(x => x.FacilityId == FacilityId && x.Nomor.StartsWith(awalan)) + 1;
         var retur = new ReturPenjualan
         {
-            FacilityId = FacilityId, Nomor = $"{awalan}{urut:D4}", PenjualanId = p.Id, Alasan = input.Alasan.Trim(), MetodeBayar = p.MetodeBayar,
+            // Penjualan split: refund dari kas tunai bila ada bagian tunai, selain itu lewat metode non-tunai pertama.
+            FacilityId = FacilityId, Nomor = $"{awalan}{urut:D4}", PenjualanId = p.Id, Alasan = input.Alasan.Trim(),
+            MetodeBayar = p.MetodeBayar.Contains('+') ? (p.MetodeBayar.Split('+').Contains(PembayaranSplit.Tunai) ? PembayaranSplit.Tunai : p.MetodeBayar.Split('+')[0]) : p.MetodeBayar,
             ShiftId = shift.Id, OlehUserId = User.GetUserId(), OlehNama = NamaSaya,
         };
         foreach (var ri in input.Item)

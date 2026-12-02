@@ -117,6 +117,11 @@ public class KoreksiBayarController(AppDbContext db, PelayananService pelayanan,
         return null;
     }
 
+    /// <summary>Ganti metode tidak berlaku untuk pembayaran split (beberapa metode): batalkan lalu bayar ulang.</summary>
+    private async Task<string?> SplitAsync(AjukanKoreksiRequest input, TransaksiKasirDto t) =>
+        input.Jenis == "METODE" && await db.BarisPembayaran.CountAsync(b => b.FacilityId == FacilityId && b.Konteks == t.Konteks && b.RefId == t.RefId && !b.Batal) > 1
+            ? "Pembayaran ini memakai beberapa metode (split payment). Untuk mengoreksi, pilih batalkan pembayaran lalu bayar ulang." : null;
+
     private KoreksiPembayaran Baru(AjukanKoreksiRequest input, TransaksiKasirDto t) => new()
     {
         FacilityId = FacilityId, Konteks = t.Konteks, RefId = t.RefId, Jenis = input.Jenis,
@@ -136,6 +141,7 @@ public class KoreksiBayarController(AppDbContext db, PelayananService pelayanan,
         if (t is null) return BadRequest("Pembayaran tidak ditemukan atau belum lunas.");
         if (t.AdaPengajuan) return Conflict("Pembayaran ini sudah punya pengajuan koreksi yang menunggu kepala klinik.");
         if (Periksa(input, t) is { } galat) return BadRequest(galat);
+        if (await SplitAsync(input, t) is { } galatSplit) return BadRequest(galatSplit);
         var k = Baru(input, t);
         db.KoreksiPembayaran.Add(k);
         await db.SaveChangesAsync();
@@ -150,6 +156,7 @@ public class KoreksiBayarController(AppDbContext db, PelayananService pelayanan,
         var t = await CariAsync(input.Konteks, input.RefId);
         if (t is null) return BadRequest("Pembayaran tidak ditemukan atau belum lunas.");
         if (Periksa(input, t) is { } galat) return BadRequest(galat);
+        if (await SplitAsync(input, t) is { } galatSplit) return BadRequest(galatSplit);
         var k = Baru(input, t);
         db.KoreksiPembayaran.Add(k);
 
@@ -223,6 +230,10 @@ public class KoreksiBayarController(AppDbContext db, PelayananService pelayanan,
 
     private async Task<List<(string Kolom, string? Lama, string? Baru)>> GantiMetodeAsync(KoreksiPembayaran k)
     {
+        // Pembayaran satu metode yang punya baris pembayaran: baris itu ikut berganti metode (split ditolak saat pengajuan).
+        var kodeBaru = PembayaranSplit.Kode(k.MetodeBaru) ?? k.MetodeBaru!;
+        await db.BarisPembayaran.Where(b => b.FacilityId == FacilityId && b.Konteks == k.Konteks && b.RefId == k.RefId && !b.Batal)
+            .ExecuteUpdateAsync(x => x.SetProperty(b => b.Metode, kodeBaru));
         switch (k.Konteks)
         {
             case "RJ":
@@ -296,6 +307,8 @@ public class KoreksiBayarController(AppDbContext db, PelayananService pelayanan,
                 tanggal = DateOnly.FromDateTime(DateTime.Now);
                 break;
         }
+        // Semua baris pembayaran (split payment) tagihan ini ikut batal dan pembatalannya dikirim ke cloud.
+        await PembayaranSplit.BatalkanAsync(db, FacilityId, k.Konteks, k.RefId, k.Alasan);
         // Uang yang sudah dilaporkan ke cloud ditarik kembali (nilai negatif = koreksi pendapatan).
         if (k.NilaiDibayar > 0)
             Outlet.Kiriman.Catat(db, "Koreksi Pembayaran", $"Batal bayar {k.Nomor} oleh {NamaSaya}: {k.Alasan}", -k.NilaiDibayar,

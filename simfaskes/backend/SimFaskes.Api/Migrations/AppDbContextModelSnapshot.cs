@@ -339,6 +339,76 @@ namespace SimFaskes.Api.Migrations
                     b.ToTable("audit_log", (string)null);
                 });
 
+            modelBuilder.Entity("SimFaskes.Api.Data.BarisPembayaran", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<bool>("Batal")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<DateTime?>("DibatalkanPada")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<decimal>("Diterima")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("decimal(14,2)");
+
+                    b.Property<int>("FacilityId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Kembalian")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("decimal(14,2)");
+
+                    b.Property<string>("Konteks")
+                        .IsRequired()
+                        .HasMaxLength(5)
+                        .HasColumnType("varchar(5)");
+
+                    b.Property<string>("Metode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<string>("NoReferensi")
+                        .HasMaxLength(60)
+                        .HasColumnType("varchar(60)");
+
+                    b.Property<decimal>("Nominal")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("decimal(14,2)");
+
+                    b.Property<string>("Nomor")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<string>("OlehUserId")
+                        .HasMaxLength(255)
+                        .HasColumnType("varchar(255)");
+
+                    b.Property<int>("RefId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("ShiftId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("Waktu")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ShiftId");
+
+                    b.HasIndex("FacilityId", "Konteks", "RefId");
+
+                    b.ToTable("baris_pembayaran", (string)null);
+                });
+
             modelBuilder.Entity("SimFaskes.Api.Data.CatatanIgd", b =>
                 {
                     b.Property<long>("Id")
@@ -754,6 +824,56 @@ namespace SimFaskes.Api.Migrations
                     b.HasIndex("FacilityId", "Konteks", "RefId");
 
                     b.ToTable("item_pribadi", (string)null);
+                });
+
+            modelBuilder.Entity("SimFaskes.Api.Data.ItemTambahanTagihan", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("FacilityId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Harga")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("decimal(14,2)");
+
+                    b.Property<int>("Jumlah")
+                        .HasColumnType("int");
+
+                    b.Property<string>("KodeTarif")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("varchar(40)");
+
+                    b.Property<string>("Konteks")
+                        .IsRequired()
+                        .HasMaxLength(5)
+                        .HasColumnType("varchar(5)");
+
+                    b.Property<string>("Nama")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)");
+
+                    b.Property<string>("OlehUserId")
+                        .HasMaxLength(255)
+                        .HasColumnType("varchar(255)");
+
+                    b.Property<int>("RefId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("Waktu")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FacilityId", "Konteks", "RefId");
+
+                    b.ToTable("item_tambahan_tagihan", (string)null);
                 });
 
             modelBuilder.Entity("SimFaskes.Api.Data.JadwalPraktik", b =>
@@ -1660,6 +1780,10 @@ namespace SimFaskes.Api.Migrations
 
                     MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<decimal>("Administrasi")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
                     b.Property<DateTime>("DibayarPada")
                         .HasColumnType("datetime(6)");
 
@@ -1768,6 +1892,66 @@ namespace SimFaskes.Api.Migrations
                     b.HasIndex("PembayaranId");
 
                     b.ToTable("pembayaran_item", (string)null);
+                });
+
+            modelBuilder.Entity("SimFaskes.Api.Data.PembayaranLab", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("DibayarPada")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("FacilityId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("KunjunganId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("LabIds")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<string>("MetodeBayar")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("varchar(60)");
+
+                    b.Property<string>("Nomor")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<string>("OlehUserId")
+                        .HasMaxLength(255)
+                        .HasColumnType("varchar(255)");
+
+                    b.Property<string>("Penjamin")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("varchar(60)");
+
+                    b.Property<string>("Rincian")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("varchar(2000)");
+
+                    b.Property<int?>("ShiftId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Total")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("decimal(14,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FacilityId", "KunjunganId");
+
+                    b.ToTable("pembayaran_lab", (string)null);
                 });
 
             modelBuilder.Entity("SimFaskes.Api.Data.PemeriksaanLab", b =>
@@ -3097,6 +3281,57 @@ namespace SimFaskes.Api.Migrations
                     b.HasIndex("ReturPusatId");
 
                     b.ToTable("retur_pusat_item", (string)null);
+                });
+
+            modelBuilder.Entity("SimFaskes.Api.Data.RiwayatHasilLab", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Alasan")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<int>("FacilityId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("HasilLama")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("varchar(1000)");
+
+                    b.Property<int>("KunjunganId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("NamaPemeriksaan")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)");
+
+                    b.Property<string>("OlehNama")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)");
+
+                    b.Property<string>("OlehUserId")
+                        .HasMaxLength(255)
+                        .HasColumnType("varchar(255)");
+
+                    b.Property<int>("PemeriksaanLabId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("Waktu")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FacilityId", "KunjunganId");
+
+                    b.ToTable("riwayat_hasil_lab", (string)null);
                 });
 
             modelBuilder.Entity("SimFaskes.Api.Data.Rujukan", b =>

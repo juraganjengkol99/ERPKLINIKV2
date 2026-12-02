@@ -24,14 +24,19 @@ public static class ShiftKasirService
     public static async Task<List<RincianMetode>> RincianAsync(AppDbContext db, int shiftId)
     {
         var masuk = new List<(string Metode, decimal Nilai)>();
-        masuk.AddRange((await db.PenjualanApotek.AsNoTracking().Where(p => p.ShiftId == shiftId).Select(p => new { p.MetodeBayar, p.Total }).ToListAsync())
-            .Select(p => (p.MetodeBayar, p.Total)));
-        masuk.AddRange((await db.Pembayaran.AsNoTracking().Where(p => p.ShiftId == shiftId && p.DibayarPasien > 0).Select(p => new { p.MetodeBayar, p.DibayarPasien }).ToListAsync())
-            .Select(p => (p.MetodeBayar, p.DibayarPasien)));
-        masuk.AddRange((await db.KunjunganIgd.AsNoTracking().Where(i => i.ShiftId == shiftId && i.DibayarPasien > 0).Select(i => new { i.MetodeBayar, i.DibayarPasien }).ToListAsync())
-            .Select(i => (i.MetodeBayar ?? "-", i.DibayarPasien)));
-        masuk.AddRange((await db.RawatInap.AsNoTracking().Where(r => r.ShiftId == shiftId && r.DibayarPasien > 0).Select(r => new { r.MetodeBayar, r.DibayarPasien }).ToListAsync())
-            .Select(r => (r.MetodeBayar ?? "-", r.DibayarPasien)));
+        // Split payment: tiap baris pembayaran dihitung di metodenya sendiri (tunai masuk kas fisik, non-tunai terpisah).
+        // Transaksi lama (sebelum ada baris pembayaran) tetap dihitung dari metode bayar transaksinya.
+        var baris = await db.BarisPembayaran.AsNoTracking().Where(b => b.ShiftId == shiftId && !b.Batal).Select(b => new { b.Konteks, b.RefId, b.Metode, b.Nominal }).ToListAsync();
+        var adaBaris = baris.Select(b => (b.Konteks, b.RefId)).ToHashSet();
+        masuk.AddRange(baris.Select(b => (b.Metode, b.Nominal)));
+        masuk.AddRange((await db.PenjualanApotek.AsNoTracking().Where(p => p.ShiftId == shiftId).Select(p => new { p.Id, p.MetodeBayar, p.Total }).ToListAsync())
+            .Where(p => !adaBaris.Contains(("APT", p.Id))).Select(p => (p.MetodeBayar, p.Total)));
+        masuk.AddRange((await db.Pembayaran.AsNoTracking().Where(p => p.ShiftId == shiftId && p.DibayarPasien > 0).Select(p => new { p.KunjunganId, p.MetodeBayar, p.DibayarPasien }).ToListAsync())
+            .Where(p => !adaBaris.Contains(("RJ", p.KunjunganId))).Select(p => (p.MetodeBayar, p.DibayarPasien)));
+        masuk.AddRange((await db.KunjunganIgd.AsNoTracking().Where(i => i.ShiftId == shiftId && i.DibayarPasien > 0).Select(i => new { i.Id, i.MetodeBayar, i.DibayarPasien }).ToListAsync())
+            .Where(i => !adaBaris.Contains(("IGD", i.Id))).Select(i => (i.MetodeBayar ?? "-", i.DibayarPasien)));
+        masuk.AddRange((await db.RawatInap.AsNoTracking().Where(r => r.ShiftId == shiftId && r.DibayarPasien > 0).Select(r => new { r.Id, r.MetodeBayar, r.DibayarPasien }).ToListAsync())
+            .Where(r => !adaBaris.Contains(("RI", r.Id))).Select(r => (r.MetodeBayar ?? "-", r.DibayarPasien)));
         var keluar = (await db.ReturPenjualan.AsNoTracking().Where(r => r.ShiftId == shiftId).Select(r => new { r.MetodeBayar, r.TotalRefund }).ToListAsync())
             .Select(r => (r.MetodeBayar, Nilai: r.TotalRefund)).ToList();
         var metode = masuk.Select(m => m.Metode).Concat(keluar.Select(k => k.MetodeBayar)).Distinct(StringComparer.OrdinalIgnoreCase);

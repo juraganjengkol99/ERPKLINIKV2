@@ -14,6 +14,7 @@ import { TindakanLayanan } from '../../shared/tindakan-layanan';
 import { TagihanLayanan } from '../../shared/tagihan-layanan';
 import { LabLayananPasien } from '../../shared/lab-layanan';
 import { PilihPenjamin, PilihanPenjamin, labelPenjamin } from '../../shared/pilih-penjamin';
+import { HasilSplitBayar, SplitBayar } from '../../shared/split-bayar';
 import { RincianTagihan } from '../../shared/tagihan-layanan';
 import { Kosong, PageHeader } from '../../shared/ui';
 
@@ -22,7 +23,7 @@ type Tampilan = 'pasien' | 'kamar' | 'admisi';
 // Rawat inap (versi dasar): admisi ke kamar & bed → CPPT / visite → pindah kamar → pulang → pelunasan di kasir.
 @Component({
   selector: 'app-rawat-inap',
-  imports: [FormsModule, LucideAngularModule, PageHeader, Kosong, RiwayatBerobat, FormInformedConsent, ResepLayananPasien, TindakanLayanan, TagihanLayanan, LabLayananPasien, PilihPenjamin],
+  imports: [FormsModule, LucideAngularModule, PageHeader, Kosong, RiwayatBerobat, FormInformedConsent, ResepLayananPasien, TindakanLayanan, TagihanLayanan, LabLayananPasien, PilihPenjamin, SplitBayar],
   template: `
     <app-page-header judul="Rawat Inap" sub="Kamar dan bed, catatan perkembangan pasien (CPPT), visite dokter, pulang, dan pelunasan.">
       <div class="flex gap-2">
@@ -156,12 +157,12 @@ type Tampilan = 'pasien' | 'kamar' | 'admisi';
               <div class="rounded-box bg-base-200 p-3 text-sm mb-4 mt-1">
                 <p class="font-bold">Total: {{ rupiah(r.total) }} · dibayar pasien sendiri {{ rupiah(tagihanRi()?.totalPasien ?? 0) }}</p>
                 @if (r.status === 'PULANG') { <p class="text-success font-semibold">Lunas · {{ r.metodeBayar }} · dibayar pasien {{ rupiah(r.dibayarPasien) }}</p>
-                  @if (punya('Kasir')) { <button type="button" class="btn btn-xs btn-outline mt-1" (click)="router.navigate(['/staff/cetak/penilaian', 'RI', r.id])">Slip penilaian pasien</button> } }
+                  @if (punya('Kasir')) { <button type="button" class="btn btn-xs btn-outline mt-1" (click)="router.navigate(['/staff/cetak/struk-klinik', 'RI', r.id])">Struk</button> } }
                 @if (r.status === 'MENUNGGU_BAYAR') {
                   @if (punya('Kasir')) {
+                    @if ((tagihanRi()?.totalPasien ?? 0) > 0) { <div class="mt-2"><app-split-bayar [total]="tagihanRi()!.totalPasien" (berubah)="splitRi.set($event)" /></div> }
                     <div class="flex gap-2 mt-2">
-                      @if ((tagihanRi()?.totalPasien ?? 1) > 0) { <select class="select select-sm" name="metodeRi" [(ngModel)]="metode">@for (m of metodeBayar; track m) { <option [value]="m">{{ m }}</option> }</select> }
-                      <button type="button" class="btn btn-sm btn-primary" [disabled]="proses()" (click)="bayar(r)">Catat pelunasan</button>
+                      <button type="button" class="btn btn-sm btn-primary" [disabled]="proses() || ((tagihanRi()?.totalPasien ?? 0) > 0 && !splitRi()?.valid)" (click)="bayar(r)">Catat pelunasan</button>
                     </div>
                   } @else { <p class="text-base-content/70">Menunggu pelunasan di kasir.</p> }
                 }
@@ -291,6 +292,7 @@ export class RawatInapPage {
   protected readonly pasien = signal<Pasien | null>(null);
   protected adm = { kamarId: null as number | null, dokterId: null as number | null, penjamin: 'Umum', penjaminPasienId: null as number | null, asalMasuk: 'Poli', diagnosisMasuk: '' };
   protected readonly tagihanRi = signal<RincianTagihan | null>(null);
+  protected readonly splitRi = signal<HasilSplitBayar | null>(null);
   protected readonly router = inject(Router);
   protected readonly gantiPj = signal(false);
   protected pjBaru: PilihanPenjamin | null = null;
@@ -398,7 +400,10 @@ export class RawatInapPage {
     if (ok) { this.gantiPj.set(false); this.alasanPj = ''; this.versiTagihan.update((v) => v + 1); }
   }
 
-  protected bayar(r: RawatInap) {
-    return this.jalankan(() => this.api.post<RawatInap>(`/rawat-inap/${r.id}/bayar`, { metode: this.metode }), `Pelunasan ${r.nomor} tercatat.`);
+  protected async bayar(r: RawatInap) {
+    const pembayaran = (this.tagihanRi()?.totalPasien ?? 0) > 0 ? this.splitRi()?.baris ?? null : null;
+    // Lunas → struk langsung tampil (cetak otomatis sesuai pengaturan printer; QR penilaian di bawah struk).
+    if (await this.jalankan(() => this.api.post<RawatInap>(`/rawat-inap/${r.id}/bayar`, { metode: 'Tunai', pembayaran }), `Pelunasan ${r.nomor} tercatat.`))
+      this.router.navigate(['/staff/cetak/struk-klinik', 'RI', r.id]);
   }
 }

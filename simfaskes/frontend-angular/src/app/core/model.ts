@@ -222,6 +222,17 @@ export interface OrderLab {
   rujukan: string;
   hasil: string;
   valid: boolean;
+  /** Berapa kali hasil ini diperiksa ulang (retest); diisi server. */
+  periksaUlang?: number;
+}
+
+/** Penjamin yang menanggung lab (tidak perlu bayar dulu). */
+export const PENJAMIN_MENANGGUNG = ['BPJS Kesehatan', 'Asuransi Swasta'];
+
+/** Order lab rawat jalan yang masih harus dibayar dulu di kasir (pasien umum). */
+export function labBelumDibayar(k: { penjamin: string; labOrders: OrderLab[]; labLunas?: number[] }): OrderLab[] {
+  if (PENJAMIN_MENANGGUNG.includes(k.penjamin)) return [];
+  return k.labOrders.filter((l) => !(k.labLunas ?? []).includes(l.id));
 }
 
 export interface DetailPelayanan {
@@ -230,6 +241,8 @@ export interface DetailPelayanan {
   diagnosis: string | null;
   resep: ItemResep[];
   labOrders: OrderLab[];
+  /** Id pemeriksaan lab yang sudah dibayar dulu di kasir (diisi server). */
+  labLunas?: number[];
   dibayar: boolean;
   obatDiserahkan: boolean;
   /** Catatan kasir saat resep dikembalikan ke dokter (obat tidak tersedia & tidak ada pengganti setara). */

@@ -28,6 +28,7 @@ export interface TariffFormModel {
             <option value="IGD">IGD (jasa pelayanan)</option>
             <option value="Visite">Visite dokter rawat inap</option>
             <option value="Racik">Racik (apotek)</option>
+            <option value="Administrasi">Administrasi (non-medis, dipilih kasir)</option>
           </select>
         </label>
         <label>Tarif Umum (Rp) <input type="number" [(ngModel)]="model.basePriceRp" /></label>

@@ -50,6 +50,8 @@ public static class Kiriman
     /// <summary>Koreksi: kunjungan yang sudah dikirim sebagai Pendaftaran ternyata batal / pasien tidak datang.</summary>
     public const string Pembatalan = "Pembatalan";
     public const string PembayaranRawatJalan = "Pembayaran Rawat Jalan";
+    /// <summary>Biaya lab rawat jalan yang dibayar dulu: di cloud hanya dicatat sebagai pendapatan (tidak menambah kunjungan/honor dokter).</summary>
+    public const string PembayaranLab = "Pembayaran Lab";
     public const string Penjualan = "Penjualan";
     public const string AuditLog = "Audit Log";
     public const string LaporanSipnap = "Laporan SIPNAP";

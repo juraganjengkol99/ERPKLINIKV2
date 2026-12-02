@@ -1,6 +1,6 @@
 import { buatTransfer } from '../core/transfer-stok.mjs';
 import { cariOutlet } from '../core/sync-auth.mjs';
-import { STATUS_PO, STATUS_PR, buatPo, putuskanPo, terimaBarang, isKeuanganUser, isOwnerUser, batasApprovalOwner } from '../core/pengadaan.mjs';
+import { STATUS_PO, STATUS_PR, buatPo, putuskanPo, terimaBarang, isKeuanganUser, isOwnerUser, batasApprovalOwner, dokumenPo, tarifPpnPersen, isianPo, terapkanIsianPo, buatPoDraft, ajukanPo, hargaBeliDefault } from '../core/pengadaan.mjs';
 
 /** Catat permintaan stok cabang (idempoten per reqId). Dipakai antrean sinkron cabang dan input manual gudang pusat. */
 export function catatPermintaanStok(repo, outlet, { reqId, itemCode, qty, note, requestedBy }) {
@@ -419,6 +419,7 @@ export function registerSupplyChainRoutes(router, repo) {
       pic: body.pic || '-',
       phone: body.phone || '-',
       email: body.email || '-',
+      address: String(body.address || '').trim().slice(0, 300) || null,
       paymentTerms: body.paymentTerms || 'TOP 30',
       status: 'Aktif'
     };
@@ -486,7 +487,43 @@ export function registerSupplyChainRoutes(router, repo) {
   // ---- PO: dibuat Purchasing, disetujui Keuangan (+ Owner di atas batas), dikirim Purchasing ----
   router.get('/api/purchasing/pos', () => repo.state.purchaseOrders, { module: 'PU', action: 'view' });
 
+  // Data dokumen cetak/PDF PO (Purchasing; juga Keuangan yang menyetujui). Hanya membaca.
+  router.get('/api/purchasing/pos/:poNumber/dokumen', ({ params }) => {
+    const po = repo.state.purchaseOrders.find((p) => p.poNumber === params.poNumber);
+    if (!po) return { status: 404, body: { message: 'PO tidak ditemukan' } };
+    return dokumenPo(repo, po);
+  }, { anyOf: [['PU', 'view'], ['KE', 'view']] });
+
+  // Tarif PPN untuk perkiraan total di form PO.
+  router.get('/api/purchasing/ppn', () => ({ ppnPersen: tarifPpnPersen(repo) }), { module: 'PU', action: 'view' });
+
+  // Referensi editor dokumen PO: identitas perusahaan, tarif PPN, tujuan, supplier, katalog obat + harga beli default, PR yang menunggu.
+  router.get('/api/purchasing/po-referensi', () => {
+    const g = repo.state.generalSettings || {};
+    return {
+      perusahaan: { nama: g.groupName || 'Perusahaan', alamat: g.hqAddress || null, telepon: g.hqPhone || null, email: g.companyEmail || null, website: g.companyWebsite || null, npwp: g.npwpGroup || null },
+      ppnPersen: tarifPpnPersen(repo),
+      tujuan: [
+        { nama: 'Gudang Pusat', alamat: g.hqAddress || null, telepon: g.hqPhone || null },
+        ...(repo.state.outlets || []).filter((o) => o.status !== 'Diarsipkan').map((o) => ({ nama: o.name, alamat: o.address || null, telepon: o.phone || null })),
+      ],
+      suppliers: repo.state.suppliers.filter((s) => s.status !== 'Nonaktif').map((s) => ({ id: s.id, nama: s.name, alamat: s.address || null, telepon: s.phone && s.phone !== '-' ? s.phone : null, email: s.email && s.email !== '-' ? s.email : null, syaratPembayaran: s.paymentTerms || null })),
+      katalog: repo.state.inventoryItems.map((i) => { const h = hargaBeliDefault(repo, i.code); return { code: i.code, nama: i.name, kategori: i.category || null, satuan: i.unit || null, hargaRp: h.hargaRp, sumberHarga: h.sumber }; }),
+      prs: repo.state.purchaseRequests.filter((p) => p.status === STATUS_PR.MENUNGGU).map((p) => ({ id: p.id, itemCode: p.itemCode, itemName: p.itemName, qty: p.qty })),
+    };
+  }, { module: 'PU', action: 'view' });
+
   router.post('/api/purchasing/pos', ({ body, user }) => {
+    // Editor dokumen PO (multi item): body.ajukan false = Simpan Draft, true = langsung Ajukan Approval.
+    if (body.ajukan !== undefined) {
+      try {
+        const po = buatPoDraft(repo, isianPo(repo, body), user);
+        if (body.ajukan) ajukanPo(repo, po);
+        repo.appendAudit(user, 'Purchasing', 'CREATE_PO', `Membuat PO ${po.poNumber} ke ${po.supplier} (${po.status})`);
+        repo.save();
+        return po;
+      } catch (e) { return { status: 400, body: { message: e.message } }; }
+    }
     const sup = repo.state.suppliers.find((s) => s.id === body.supplierId);
     if (!sup) return { status: 400, body: { message: 'Pilih supplier.' } };
     try {
@@ -496,6 +533,20 @@ export function registerSupplyChainRoutes(router, repo) {
       return po;
     } catch (e) { return { status: 400, body: { message: e.message } }; }
   }, { module: 'PU', action: 'create' });
+
+  // Ubah PO berstatus Draft dari editor dokumen; ajukan = true → Menunggu Approval Keuangan.
+  router.put('/api/purchasing/pos/:poNumber', ({ params, body, user }) => {
+    const po = repo.state.purchaseOrders.find((p) => p.poNumber === params.poNumber);
+    if (!po) return { status: 404, body: { message: 'PO tidak ditemukan' } };
+    if (po.status !== STATUS_PO.DRAFT) return { status: 409, body: { message: `PO berstatus "${po.status}" tidak bisa diubah lagi.` } };
+    try {
+      terapkanIsianPo(repo, po, isianPo(repo, body, po));
+      if (body.ajukan) ajukanPo(repo, po);
+      repo.appendAudit(user, 'Purchasing', body.ajukan ? 'SUBMIT_PO' : 'UPDATE_PO', `${body.ajukan ? 'Mengajukan' : 'Mengubah draft'} PO ${po.poNumber}`);
+      repo.save();
+      return po;
+    } catch (e) { return { status: 400, body: { message: e.message } }; }
+  }, { module: 'PU', action: 'edit' });
 
   // Keuangan: daftar PO yang menunggu keputusan.
   router.get('/api/finance/po-approval', () => ({

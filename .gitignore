@@ -11,4 +11,5 @@ dist/
 **/AKUN_MANAJEMEN_AWAL.txt
 **/token-sinkron.json
 simfaskes/backend/SimFaskes.Api/appsettings.Development.json
+**/appsettings.Development.json
 .env

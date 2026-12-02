@@ -69,6 +69,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
     public DbSet<PeriodePenjaminInap> PeriodePenjaminInap => Set<PeriodePenjaminInap>();
     public DbSet<ItemPribadi> ItemPribadi => Set<ItemPribadi>();
     public DbSet<PenilaianKunjungan> PenilaianKunjungan => Set<PenilaianKunjungan>();
+    public DbSet<BarisPembayaran> BarisPembayaran => Set<BarisPembayaran>();
+    public DbSet<PembayaranLab> PembayaranLab => Set<PembayaranLab>();
+    public DbSet<ItemTambahanTagihan> ItemTambahanTagihan => Set<ItemTambahanTagihan>();
+    public DbSet<RiwayatHasilLab> RiwayatHasilLab => Set<RiwayatHasilLab>();
     // Apotek: kasir penjualan langsung dan buku register narkotika/psikotropika
     public DbSet<PenjualanApotek> PenjualanApotek => Set<PenjualanApotek>();
     public DbSet<PenjualanApotekItem> PenjualanApotekItem => Set<PenjualanApotekItem>();
@@ -660,6 +664,50 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
         modelBuilder.Entity<ObatKlinik>().Property(x => x.ZatAktif).HasMaxLength(100);
         modelBuilder.Entity<ObatKlinik>().Property(x => x.Kekuatan).HasMaxLength(40);
         modelBuilder.Entity<ObatKlinik>().Property(x => x.BentukSediaan).HasMaxLength(40);
+        modelBuilder.Entity<BarisPembayaran>(e =>
+        {
+            e.ToTable("baris_pembayaran");
+            e.Property(x => x.Konteks).HasMaxLength(5).IsRequired();
+            e.Property(x => x.Nomor).HasMaxLength(30).IsRequired();
+            e.Property(x => x.Metode).HasMaxLength(20).IsRequired();
+            foreach (var p in new[] { "Nominal", "Diterima", "Kembalian" }) e.Property(p).HasPrecision(14, 2);
+            e.Property(x => x.NoReferensi).HasMaxLength(60);
+            e.Property(x => x.OlehUserId).HasMaxLength(255);
+            e.HasIndex(x => new { x.FacilityId, x.Konteks, x.RefId });
+            e.HasIndex(x => x.ShiftId);
+        });
+        modelBuilder.Entity<PembayaranLab>(e =>
+        {
+            e.ToTable("pembayaran_lab");
+            e.Property(x => x.Nomor).HasMaxLength(30).IsRequired();
+            e.Property(x => x.LabIds).HasMaxLength(500).IsRequired();
+            e.Property(x => x.Rincian).HasMaxLength(2000).IsRequired();
+            e.Property(x => x.Penjamin).HasMaxLength(60).IsRequired();
+            e.Property(x => x.MetodeBayar).HasMaxLength(60).IsRequired();
+            e.Property(x => x.Total).HasPrecision(14, 2);
+            e.Property(x => x.OlehUserId).HasMaxLength(255);
+            e.HasIndex(x => new { x.FacilityId, x.KunjunganId });
+        });
+        modelBuilder.Entity<ItemTambahanTagihan>(e =>
+        {
+            e.ToTable("item_tambahan_tagihan");
+            e.Property(x => x.Konteks).HasMaxLength(5).IsRequired();
+            e.Property(x => x.KodeTarif).HasMaxLength(40).IsRequired();
+            e.Property(x => x.Nama).HasMaxLength(150).IsRequired();
+            e.Property(x => x.Harga).HasPrecision(14, 2);
+            e.Property(x => x.OlehUserId).HasMaxLength(255);
+            e.HasIndex(x => new { x.FacilityId, x.Konteks, x.RefId });
+        });
+        modelBuilder.Entity<RiwayatHasilLab>(e =>
+        {
+            e.ToTable("riwayat_hasil_lab");
+            e.Property(x => x.NamaPemeriksaan).HasMaxLength(150).IsRequired();
+            e.Property(x => x.HasilLama).HasMaxLength(1000).IsRequired();
+            e.Property(x => x.Alasan).HasMaxLength(300).IsRequired();
+            e.Property(x => x.OlehNama).HasMaxLength(150).IsRequired();
+            e.Property(x => x.OlehUserId).HasMaxLength(255);
+            e.HasIndex(x => new { x.FacilityId, x.KunjunganId });
+        });
         modelBuilder.Entity<PenilaianKunjungan>(e =>
         {
             e.ToTable("penilaian_kunjungan");
@@ -823,6 +871,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             e.Property(p => p.Lab).HasPrecision(12, 2);
             e.Property(p => p.Obat).HasPrecision(12, 2);
             e.Property(p => p.Tindakan).HasPrecision(12, 2);
+            e.Property(p => p.Administrasi).HasPrecision(12, 2);
             e.Property(p => p.TotalLayanan).HasPrecision(12, 2);
             e.Property(p => p.DibayarPasien).HasPrecision(12, 2);
             e.Property(p => p.DitanggungPenjamin).HasPrecision(12, 2);

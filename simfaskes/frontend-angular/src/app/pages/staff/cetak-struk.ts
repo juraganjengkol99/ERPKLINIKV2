@@ -45,8 +45,16 @@ import { Struk } from './kasir-apotek';
           <div class="baris"><span>Promo {{ s.promo }}</span><span>-{{ rp(s.diskon) }}</span></div>
         }
         <div class="baris"><b>TOTAL</b><b>{{ rp(s.total) }}</b></div>
-        <div class="baris"><span>{{ s.metodeBayar }}</span><span>{{ rp(s.dibayar) }}</span></div>
-        @if (s.metodeBayar === 'TUNAI') { <div class="baris"><span>Kembali</span><span>{{ rp(s.kembalian) }}</span></div> }
+        @if (s.pembayaran?.length) {
+          <!-- Split payment: rincian per metode bayar + kembalian (hanya dari tunai) -->
+          @for (b of s.pembayaran; track $index) {
+            <div class="baris"><span>{{ b.label }}@if (b.noReferensi) { <br><small>Ref {{ b.noReferensi }}</small> }</span><span>{{ rp(b.metode === 'TUNAI' ? b.diterima : b.nominal) }}</span></div>
+          }
+          <div class="baris"><span>Kembali</span><span>{{ rp(s.kembalian) }}</span></div>
+        } @else {
+          <div class="baris"><span>{{ s.metodeBayar }}</span><span>{{ rp(s.dibayar) }}</span></div>
+          @if (s.metodeBayar === 'TUNAI') { <div class="baris"><span>Kembali</span><span>{{ rp(s.kembalian) }}</span></div> }
+        }
         @if (s.noResep) {
           <div class="garis"></div>
           <div>Resep: {{ s.noResep }}</div><div>Dokter: {{ s.dokterPenulis }}</div><div>Pasien: {{ s.namaPasien }}</div>

@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
+import { Component, computed, effect, ElementRef, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Api, ApiError } from '../../core/api';
 import { rupiah } from '../../core/format';
@@ -45,14 +45,14 @@ interface Pengganti { obatId: number; nama: string; satuan: string; harga: numbe
                     <div class="grid gap-1 mt-1">
                       @for (g of pengganti(); track g.obatId) {
                         <label class="flex items-center gap-2 text-sm cursor-pointer">
-                          <input type="radio" class="radio radio-xs" name="pengganti" [value]="g.obatId" [(ngModel)]="isi.obatId" [disabled]="g.stok < o.jumlah" />
+                          <input type="radio" class="radio radio-xs" name="pengganti" [value]="g.obatId" [ngModel]="pilihObat()" (ngModelChange)="pilihObat.set(+$event)" [disabled]="g.stok < o.jumlah" />
                           {{ g.nama }} · {{ rp(g.harga) }}/{{ g.satuan }} · stok {{ g.stok }}@if (g.stok < o.jumlah) { <span class="text-error text-xs">(stok kurang)</span> }
                         </label>
                       }
                     </div>
-                    <input class="input input-sm w-full mt-2" name="alasanGanti" maxlength="300" placeholder="Alasan penggantian (wajib), mis. stok merek asli habis" [(ngModel)]="isi.alasan" />
+                    <input class="input input-sm w-full mt-2" name="alasanGanti" maxlength="300" placeholder="Alasan penggantian (wajib), mis. stok merek asli habis" [ngModel]="alasan()" (ngModelChange)="alasan.set($event)" />
                     <div class="flex gap-2 mt-2">
-                      <button type="button" class="btn btn-sm btn-primary" [disabled]="proses() || !isi.obatId" (click)="ganti(o)">Ganti obat</button>
+                      <button type="button" class="btn btn-sm btn-primary" [disabled]="proses() || !pilihObat() || alasan().trim().length < 3" (click)="ganti(o)">Ganti obat</button>
                       <button type="button" class="btn btn-sm btn-ghost" (click)="pilihan.set(null)">Batal</button>
                     </div>
                   } @else {
@@ -79,10 +79,14 @@ interface Pengganti { obatId: number; nama: string; satuan: string; harga: numbe
 export class ResepKasir {
   readonly kunjunganId = input.required<number>();
   readonly lihat = input(false);
+  /** ID obat dari tombol pada baris invoice yang perlu langsung dibuka untuk substitusi. */
+  readonly fokusObatId = input<number | null>(null);
+  readonly fokusDitangani = output<void>();
   /** true bila semua stok cukup (resep siap diteruskan ke farmasi setelah dibayar). */
   readonly siap = output<boolean>();
   private readonly api = inject(Api);
   private readonly klinik = inject(Klinik);
+  private readonly elemen = inject(ElementRef<HTMLElement>);
   protected readonly rp = rupiah;
   protected readonly daftar = signal<ObatResep[]>([]);
   protected readonly pengganti = signal<Pengganti[]>([]);
@@ -90,9 +94,22 @@ export class ResepKasir {
   protected readonly proses = signal(false);
   protected readonly galat = signal('');
   protected readonly adaKurang = computed(() => this.daftar().some((o) => !o.cukup));
-  protected isi = { obatId: 0, alasan: '' };
+  // Signal (bukan objek biasa): halaman tanpa zone.js hanya menggambar ulang tombol bila signal berubah.
+  protected readonly pilihObat = signal(0);
+  protected readonly alasan = signal('');
 
-  constructor() { effect(() => { const id = this.kunjunganId(); this.pilihan.set(null); this.muat(id); }); }
+  constructor() {
+    effect(() => { const id = this.kunjunganId(); this.pilihan.set(null); this.muat(id); });
+    effect(() => {
+      const obatId = this.fokusObatId();
+      const obat = obatId ? this.daftar().find((x) => x.obatId === obatId) : null;
+      if (!obat || this.lihat()) return;
+      this.fokusDitangani.emit();
+      void this.bukaGanti(obat);
+      // Tombol berasal dari dokumen invoice di atas komponen ini; bawa panel pilihan ke layar.
+      setTimeout(() => this.elemen.nativeElement.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+    });
+  }
 
   private async muat(id: number) {
     try { const d = await this.api.get<ObatResep[]>(`/kasir/resep/${id}`); this.daftar.set(d); this.siap.emit(!d.some((o) => !o.cukup)); }
@@ -100,18 +117,18 @@ export class ResepKasir {
   }
 
   protected async bukaGanti(o: ObatResep) {
-    this.galat.set(''); this.isi = { obatId: 0, alasan: '' }; this.pengganti.set([]);
+    this.galat.set(''); this.pilihObat.set(0); this.alasan.set(''); this.pengganti.set([]);
     this.pilihan.set({ posisi: o.posisi, komponen: o.komponen });
     try { this.pengganti.set(await this.api.get<Pengganti[]>(`/kasir/resep/pengganti?obatId=${o.obatId}&jumlah=${o.jumlah}`)); }
     catch (e) { this.galat.set(e instanceof ApiError ? e.message : 'Daftar pengganti gagal dimuat.'); }
   }
 
   protected async ganti(o: ObatResep) {
-    if (this.isi.alasan.trim().length < 3) return this.galat.set('Tulis alasan penggantian obat.');
+    if (this.alasan().trim().length < 3) return this.galat.set('Tulis alasan penggantian obat.');
     this.proses.set(true); this.galat.set('');
     try {
       const d = await this.api.post<ObatResep[]>(`/kasir/resep/${this.kunjunganId()}/ganti`,
-        { posisi: o.posisi, komponen: o.komponen, obatIdBaru: Number(this.isi.obatId), alasan: this.isi.alasan });
+        { posisi: o.posisi, komponen: o.komponen, obatIdBaru: this.pilihObat(), alasan: this.alasan() });
       this.daftar.set(d); this.siap.emit(!d.some((x) => !x.cukup)); this.pilihan.set(null);
       await this.klinik.muatKunjungan();   // rincian tagihan ikut harga obat pengganti
       this.klinik.beriTahu('Obat diganti. Harga tagihan mengikuti obat pengganti.');

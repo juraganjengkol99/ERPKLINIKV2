@@ -15,6 +15,8 @@ import { FormsModule } from '@angular/forms';
         <label>NPWP <input [(ngModel)]="model.npwp" /></label>
         <label>PIC <input [(ngModel)]="model.pic" /></label>
         <label>Telepon <input [(ngModel)]="model.phone" /></label>
+        <label>Email <input type="email" [(ngModel)]="model.email" /></label>
+        <label>Alamat <input [(ngModel)]="model.address" maxlength="300" placeholder="Alamat kantor / gudang supplier" /></label>
         <label>Termin Pembayaran <select [(ngModel)]="model.paymentTerms"><option value="TOP 14">TOP 14</option><option value="TOP 30">TOP 30</option><option value="TOP 45">TOP 45</option><option value="COD">COD</option></select></label>
       </div>
       <div class="inline-form-actions">
@@ -25,7 +27,7 @@ import { FormsModule } from '@angular/forms';
   `
 })
 export class SupplierFormComponent {
-  @Input({ required: true }) model!: { name: string; pbfLicense: string; npwp: string; pic: string; phone: string; paymentTerms: string };
+  @Input({ required: true }) model!: { name: string; pbfLicense: string; npwp: string; pic: string; phone: string; email: string; address: string; paymentTerms: string };
   @Output() submitted = new EventEmitter<void>();
   @Output() cancelled = new EventEmitter<void>();
 }

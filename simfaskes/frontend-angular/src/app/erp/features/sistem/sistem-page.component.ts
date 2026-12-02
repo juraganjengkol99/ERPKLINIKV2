@@ -121,7 +121,11 @@ interface EdgeNode {
             <label>NPWP Badan / Grup <input [(ngModel)]="general.npwpGroup" /></label>
             <label>Telepon Kantor Pusat <input [(ngModel)]="general.hqPhone" /></label>
             <label>Alamat Pusat <input [(ngModel)]="general.hqAddress" /></label>
+            <label>Email Perusahaan <input type="email" [(ngModel)]="general.companyEmail" placeholder="purchasing@klinik.co.id" /></label>
+            <label>Website <input [(ngModel)]="general.companyWebsite" placeholder="www.klinik.co.id" /></label>
+            <label>Tarif PPN (%) <input type="number" min="0" max="100" step="0.01" [(ngModel)]="general.ppnPersen" /></label>
           </div>
+          <p class="hint-text" style="margin:0 18px 8px">Identitas ini dipakai di kop dokumen (mis. Purchase Order). Tarif PPN dipakai untuk PO baru; PO lama tetap memakai tarif saat dibuat.</p>
           <div class="row">
             <span class="hint-text">Poliklinik Standar: {{ general.polyclinics.join(', ') }}</span>
             <button class="e-btn" type="button" (click)="saveGeneralSettings()">Simpan Identitas Grup</button>
@@ -379,7 +383,7 @@ export class SistemPageComponent implements OnInit, OnDestroy {
 
   sub = 'master-umum-tarif';
   generalTab: 'tariffs' | 'identity' = 'tariffs';
-  general = { groupName: '', npwpGroup: '', hqAddress: '', hqPhone: '', polyclinics: [] as string[] };
+  general = { groupName: '', npwpGroup: '', hqAddress: '', hqPhone: '', companyEmail: '', companyWebsite: '', ppnPersen: 11 as number, polyclinics: [] as string[] };
   tariffs: TariffItem[] = [];
   showTariffDrawer = false;
   tariffForm: TariffFormModel = this.tarifKosong();
@@ -410,12 +414,12 @@ export class SistemPageComponent implements OnInit, OnDestroy {
   private loadAll(): void {
     if (this.sub === 'master-umum-tarif') {
       this.http
-        .get<{ general: { groupName: string; npwpGroup: string; hqAddress: string; hqPhone: string; polyclinics: string[] }; tariffs: TariffItem[] }>(
+        .get<{ general: SistemPageComponent['general']; tariffs: TariffItem[] }>(
           `${this.state.apiBase}/settings/general`
         )
         .subscribe({
           next: (res) => {
-            this.general = res.general;
+            this.general = { ...this.general, ...res.general };
             this.tariffs = res.tariffs || [];
           }
         });

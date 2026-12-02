@@ -84,9 +84,20 @@ public class SimulasiController : ControllerBase
 
     // POST /api/simulasi/ihs/cari?nik=...  -> cari nomor pasien SATUSEHAT (IHS) dari NIK
     [HttpPost("ihs/cari")]
-    public ActionResult<HasilIhs> CariIhs([FromQuery] string? nik)
+    public async Task<ActionResult<HasilIhs>> CariIhs([FromQuery] string? nik, [FromServices] Services.SatuSehatClient satuSehat)
     {
         if (!System.Text.RegularExpressions.Regex.IsMatch(nik ?? "", @"^\d{16}$")) return BadRequest("NIK harus 16 digit angka.");
+        // Bridging SATUSEHAT sudah diatur untuk cabang ini: cari IHS asli (hanya membaca). Belum diatur: tetap simulasi.
+        if (satuSehat.Opsi.Terpasang)
+        {
+            try
+            {
+                var h = await satuSehat.CariDariNikAsync("Patient", nik!);
+                return h is { } x ? new HasilIhs(x.Id, $"SATUSEHAT {satuSehat.Opsi.Lingkungan}{(x.Nama is null ? "" : " · " + x.Nama)}")
+                    : NotFound("Pasien dengan NIK ini belum terdaftar di SATUSEHAT.");
+            }
+            catch (Services.AturanException e) { return StatusCode(e.KodeHttp, e.Message); }
+        }
         return new HasilIhs("P" + (Sidik("ihs:" + nik) % 100_000_000_000UL).ToString("D11"), Catatan);
     }
 

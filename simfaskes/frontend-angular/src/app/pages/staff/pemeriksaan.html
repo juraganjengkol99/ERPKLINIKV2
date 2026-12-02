@@ -30,7 +30,15 @@
     <div class="rounded-box border border-primary bg-primary/5 p-4 mb-5">
       <h3 class="font-extrabold text-sm">Hasil laboratorium tervalidasi</h3>
       <ul class="text-sm mt-2 space-y-1">
-        @for (l of hasilLab(); track l.id) { <li class="flex justify-between gap-3"><span>{{ l.nama }}</span><b>{{ l.hasil }}</b></li> }
+        @for (l of hasilLab(); track l.id) {
+          <li class="flex justify-between items-center gap-3">
+            <span>{{ l.nama }}@if (l.periksaUlang) { <span class="badge badge-info badge-xs ml-1">diulang {{ l.periksaUlang }}×</span> }
+              @for (r of riwayatDari(l.id); track $index) { <span class="block text-xs text-base-content/60">Sebelumnya: {{ r.hasilLama }} · {{ r.alasan }} ({{ r.oleh }})</span> }
+            </span>
+            <span class="flex items-center gap-2"><b>{{ l.hasil }}</b>
+              @if (!lihat()) { <button type="button" class="btn btn-ghost btn-xs" (click)="periksaUlang(l.id, l.nama)">Periksa ulang</button> }</span>
+          </li>
+        }
       </ul>
     </div>
   }
